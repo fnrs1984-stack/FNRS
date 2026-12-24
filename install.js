@@ -33,7 +33,14 @@ async function keepAudio() {
   const all = SURAHS.flatMap(s => s.a.map((_, i) => new URL(`audio/suwayd/${pad(s.n)}${pad(i + 1)}.mp3`, location.href).href));
   // text of the other surahs, so that search and reading work offline too
   const shell = await caches.open('quran-shell');
-  for (const [n] of INDEX) if (!SURAHS.some(s => s.n === n)) { const u = `data/${pad(n)}.json`; if (!await shell.match(u)) await shell.add(u).catch(() => {}); }
+  // copies saved before the list of translations changed are replaced once
+  const DONE = 'quran-text', V = '2', mark = () => { try { return localStorage.getItem(DONE); } catch { return null; } }, check = mark() !== V; let whole = true;
+  for (const [n] of INDEX) if (!SURAHS.some(s => s.n === n)) {
+    const hit = await shell.match(`data/${pad(n)}.json`);
+    if (hit && !(check && (await hit.json()).a[0].tr.length < 4)) continue;
+    if (!await freshText(n)) whole = false;
+  }
+  if (whole) try { localStorage.setItem(DONE, V); } catch {}
   const have = new Set((await c.keys()).map(r => r.url)), todo = all.filter(u => !have.has(u));
   let left = todo.length;
   const draw = () => { note.hidden = false; note.textContent = left ? `Сохраняем чтение для работы без интернета: ${Math.round((all.length - left) / all.length * 100)}%` : 'Весь текст и чтение 21 суры сохранены для работы без интернета.'; };

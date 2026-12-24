@@ -6,10 +6,32 @@ const book = new Map(SURAHS.map(s => [s.n, {...s, full: true}]));
 const S = n => book.get(n);
 const nameOf = n => INDEX[n - 1][1];
 const placeOf = p => `${nameOf(p.n)}, аят ${p.i + 1}`;
+const fileOf = n => `data/${String(n).padStart(3, '0')}.json`;
 async function load(n) {
-  if (!book.has(n)) { const r = await fetch(`data/${String(n).padStart(3, '0')}.json`); if (!r.ok) throw Error(r.status); book.set(n, await r.json()); }
+  if (!book.has(n)) {
+    const r = await fetch(fileOf(n)); if (!r.ok) throw Error(r.status);
+    let s = await r.json(); if (s.a[0].tr.length < 4) s = await freshText(n) || s;
+    book.set(n, s);
+  }
   return book.get(n);
 }
+// a copy saved on the phone before al-Muntakhab was added: replace it, or keep it when there is no internet
+const freshText = window.freshText = async n => {
+  const u = fileOf(n); let c, old;
+  try {
+    c = await caches.open('quran-shell'); old = await c.match(u); await c.delete(u);
+    const r = await fetch(u, {cache: 'reload'}); if (!r.ok) throw Error(r.status);
+    await c.put(u, r.clone()); return await r.json();
+  } catch { if (c && old) await c.put(u, old); return null; }
+};
+// translations as listed on screen: [name, place in the data]
+const TR = [['Аль-Мунтахаб: смысл аятов (тафсир)', 3], ['Османов', 1], ['Кулиев (буквальный перевод аятов о сифатах)', 0], ['Абу Адель (буквальный перевод аятов о сифатах)', 2], ['Без перевода']];
+const NO_TR = 4;
+const trText = (n, i, t) => S(n).a[i].tr[TR[t][1]] || 'Этот перевод загрузится, когда появится интернет.';
+const notesHTML = (n, i, t) => (window.NOTES || []).filter(x => x.a.includes(`${n}:${i + 1}`) && (x.only === undefined || x.only === t))
+  .map(x => `<div class="note" role="note"><p>${x.t}</p>${x.src ? `<small>Источник: ${x.src}</small>` : ''}</div>`).join('');
+// lessons and memorising always show a translation
+const trBlock = (n, i) => { const t = st.tr === NO_TR ? 0 : st.tr; return `<p class="tr">${trText(n, i, t)}</p><div class="notes">${notesHTML(n, i, t)}</div>`; };
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const shuffle = a => a.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(x => x[1]);
 const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? b : c;
@@ -26,6 +48,8 @@ const memory = {}, before = get(ROLE) ? null : get(KEYS.adult);   // progress sa
 function loadState() {
   st = {size: role === 'child' ? 1 : 2, rate: 1, tr: 0, last: 1, done: {}, hifz: {}, reps: 3};
   try { st = {...st, ...JSON.parse(memory[role] || get(KEYS[role]) || before || '{}')}; } catch {}
+  // the list of translations changed: everyone gets al-Muntakhab once, «Без перевода» (it was number 3) stays
+  if (st.trList !== 2) { st.tr = st.tr === 3 ? NO_TR : 0; st.trList = 2; }
 }
 const save = () => { memory[role] = JSON.stringify(st); put(KEYS[role], memory[role]); };
 const say2 = (child, adult) => role === 'child' ? child : adult;
@@ -165,9 +189,9 @@ async function mushaf() {
     ${legend()}
     <details class="stops"><summary>Знаки остановки</summary><ul>${PAUSES.map(([c, t]) => `<li><b class="ar" lang="ar">ـ${c}</b>${t}</li>`).join('')}</ul></details>
     ${n === 1 || n === 9 ? '' : BASMALA}
-    <ol class="ayat">${s.a.map((a, i) => `<li data-a="${i}"><p class="ar" dir="rtl" lang="ar">${ayahHTML(n, i)}&nbsp;<span class="num">${arNum(i + 1)}</span></p><p class="tr"></p>
+    <ol class="ayat">${s.a.map((a, i) => `<li data-a="${i}"><p class="ar" dir="rtl" lang="ar">${ayahHTML(n, i)}&nbsp;<span class="num">${arNum(i + 1)}</span></p><p class="tr"></p><div class="notes"></div>
       <div class="acts"><button class="hear" data-hear="${i}">${ic('ear')}Слушать аят ${i + 1}</button><button class="mark" data-mark="${i}"></button></div></li>`).join('')}</ol>
-    <div class="foot"><label for="tr">Перевод</label><select id="tr">${['Кулиев', 'Османов', 'Абу Адель', 'Без перевода'].map((t, i) => `<option value="${i}" ${i === st.tr ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <div class="foot"><label for="tr">Перевод</label><select id="tr">${TR.map(([t], i) => `<option value="${i}" ${i === st.tr ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <button class="plain" id="nextS">${n < 114 ? 'Следующая: ' + nameOf(n + 1) : 'К началу: Аль-Фатиха'}</button>
       ${s.full ? '<button class="main wide" id="toHifz">Учить эту суру наизусть</button>' : ''}</div>
     </section>
@@ -206,7 +230,7 @@ function drawMarks() {
   const list = [st.mark && ['Продолжить с закладки', st.mark], st.heard && !same(st.heard, st.mark) && ['Недавно слушали', st.heard]].filter(Boolean);
   box.innerHTML = list.map(([t, p]) => `<button data-open="${p.n}:${p.i}">${ic('mark')}<span><b>${t}</b>${placeOf(p)}</span></button>`).join('');
 }
-function drawTr() { $$('.ayat .tr').forEach((p, i) => { p.textContent = S(st.last).a[i].tr[st.tr] || ''; p.hidden = st.tr === 3; }); }
+function drawTr() { $$('.ayat .tr').forEach((p, i) => { p.hidden = st.tr === NO_TR; p.textContent = p.hidden ? '' : trText(st.last, i, st.tr); p.nextElementSibling.innerHTML = notesHTML(st.last, i, st.tr); }); }
 function drawPlay() {
   const b = $('#playA'); if (!b) return;
   b.innerHTML = M.playing ? ic('pause') + 'Пауза' : ic('play') + (M.i ? 'Дальше' : 'Слушать');
@@ -286,7 +310,7 @@ function lesson() {
   } else if (x.t === 'quiz') {
     h = `<h2 class="q">${x.q}</h2>${x.big ? `<p class="huge ar mid" dir="rtl" lang="ar">${x.big}</p>` : ''}<div class="opts">${x.opts.map((o, i) => `<button data-opt="${i}">${o.p ? `<span class="ar" dir="rtl" lang="ar">${wordHTML(o.p.n, o.p.i, o.p.j)}</span>` : o.html}</button>`).join('')}</div><p class="say" role="status"></p>`;
   } else {
-    h = `<h2 class="q">${say2('Прочитай вслух, потом проверь себя', 'Прочитайте вслух, потом проверьте себя')}</h2><p class="read ar" dir="rtl" lang="ar">${ayahHTML(x.n, x.i)}</p><p class="tr">${S(x.n).a[x.i].tr[0]}</p><div class="two"><button class="main" id="hearAyah">${ic('ear')}Как читает чтец</button></div><p class="say">${say2('Нажми', 'Нажмите')} на слово, чтобы услышать только его.</p>`;
+    h = `<h2 class="q">${say2('Прочитай вслух, потом проверь себя', 'Прочитайте вслух, потом проверьте себя')}</h2><p class="read ar" dir="rtl" lang="ar">${ayahHTML(x.n, x.i)}</p>${trBlock(x.n, x.i)}<div class="two"><button class="main" id="hearAyah">${ic('ear')}Как читает чтец</button></div><p class="say">${say2('Нажми', 'Нажмите')} на слово, чтобы услышать только его.</p>`;
   }
   app.innerHTML = `<section class="lesson">${head}<div class="box">${h}</div>${end ? '' : `<div class="lfoot">${at ? `<button class="plain" id="back">Назад</button>` : ''}<button class="main" id="go" ${x.t === 'quiz' && !x.ok ? 'disabled' : ''}>Дальше</button></div>`}</section>`;
   paintAll(); document.body.classList.add('busy'); scrollTo(0, 0);
@@ -321,7 +345,7 @@ function drill() {
   clearPaint(); drillId++; const s = S(H.n), a = s.a[H.i], last = H.i === s.a.length - 1;
   app.innerHTML = `<section class="hifz drill"><div class="lhead"><button id="quit" class="plain">${ic('back')}Все суры</button><b>${s.ru}: аят ${H.i + 1} из ${s.a.length}</b>${sizeCtl()}</div>
     <div class="modes" role="group" aria-label="Шаг">${MODES.map((m, i) => `<button data-mode="${i}" aria-pressed="${i === H.mode}">${m}</button>`).join('')}</div>
-    <p class="read ar ${H.mode === 2 ? 'hide' : ''}" dir="rtl" lang="ar">${ayahHTML(H.n, H.i)}</p><p class="tr">${a.tr[st.tr % 3]}</p>
+    <p class="read ar ${H.mode === 2 ? 'hide' : ''}" dir="rtl" lang="ar">${ayahHTML(H.n, H.i)}</p>${trBlock(H.n, H.i)}
     <div class="turn" role="status"><p>${[say2('Послушай аят три раза и следи за словами.', 'Послушайте аят три раза и следите за словами.'), say2('Чтец прочитает, потом твоя очередь: повтори вслух.', 'Чтец прочитает, потом ваша очередь: повторите вслух.'), say2('Читай наизусть. Не помнишь слово? Нажми на пустую плитку.', 'Читайте наизусть. Забыли слово? Нажмите на пустую плитку.')][H.mode]}</p><div class="prog"><i style="width:0"></i></div></div>
     <div class="two">${H.mode < 2 ? `<button class="main" id="go">${ic('play')}Начать</button>` : `<button class="main" id="openAll">Проверить</button><button id="rec" hidden>Записать себя</button>`}</div>
     <div class="lfoot"><button class="plain" id="pa" ${H.i ? '' : 'disabled'}>Прошлый аят</button><button class="plain" id="na">${last ? 'Сура выучена' : 'Следующий аят'}</button></div></section>`;
