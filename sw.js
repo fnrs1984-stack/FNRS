@@ -4,9 +4,11 @@ const SHELL = 'quran-shell', AUDIO = 'quran-audio-suwayd';
 const FILES = ['./', 'style.css', 'surahs.js', 'data.js', 'search.js', 'lessons.js', 'app.js', 'install.js', 'icon.svg', 'manifest.webmanifest', 'icons/192.png', 'icons/512.png',
   'fonts/amiri-quran.woff2', 'fonts/forum-latin-400-normal.woff2', 'fonts/forum-cyrillic-400-normal.woff2',
   'fonts/golos-text-latin-wght-normal.woff2', 'fonts/golos-text-cyrillic-wght-normal.woff2'];
+// Saved copies of these had their ayat in the wrong order: replace them as soon as this version arrives
+const REPLACE = ['007', '016', '026', '038', '056', '089'].map(n => `data/${n}.json`);
 
 self.addEventListener('install', e => e.waitUntil(
-  caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, {cache: 'reload'})))).then(() => self.skipWaiting())));
+  caches.open(SHELL).then(c => c.addAll([...FILES, ...REPLACE].map(f => new Request(f, {cache: 'reload'})))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 
 self.addEventListener('fetch', e => {
