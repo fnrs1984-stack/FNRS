@@ -1,7 +1,7 @@
 // Offline support. App files: answer from the cache, refresh in the background (a new version shows on the next launch).
 // Recitation: install.js puts every file into the audio cache once; it is never fetched again.
 const SHELL = 'quran-shell', AUDIO = 'quran-audio-suwayd';
-const FILES = ['./', 'style.css', 'surahs.js', 'data.js', 'search.js', 'notes.js', 'lessons.js', 'app.js', 'install.js', 'icon.svg', 'manifest.webmanifest', 'icons/192.png', 'icons/512.png',
+const FILES = ['./', 'style.css', 'surahs.js', 'pages.js', 'data.js', 'search.js', 'notes.js', 'lessons.js', 'app.js', 'install.js', 'icon.svg', 'manifest.webmanifest', 'icons/192.png', 'icons/512.png',
   'fonts/amiri-quran.woff2', 'fonts/forum-latin-400-normal.woff2', 'fonts/forum-cyrillic-400-normal.woff2',
   'fonts/golos-text-latin-wght-normal.woff2', 'fonts/golos-text-cyrillic-wght-normal.woff2'];
 // Saved copies of these had their ayat in the wrong order: replace them as soon as this version arrives

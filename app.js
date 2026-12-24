@@ -46,7 +46,7 @@ const put = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 let role = KEYS[get(ROLE)] ? get(ROLE) : null, st;
 const memory = {}, before = get(ROLE) ? null : get(KEYS.adult);   // progress saved before profiles existed
 function loadState() {
-  st = {size: role === 'child' ? 1 : 2, rate: 1, tr: 0, last: 1, done: {}, hifz: {}, reps: 3};
+  st = {size: role === 'child' ? 1 : 2, rate: 1, tr: 0, last: 1, done: {}, hifz: {}, reps: 3, read: {}, view: 'ayah'};
   try { st = {...st, ...JSON.parse(memory[role] || get(KEYS[role]) || before || '{}')}; } catch {}
   // the list of translations changed: everyone gets al-Muntakhab once, «Без перевода» (it was number 3) stays
   if (st.trList !== 2) { st.tr = st.tr === 3 ? NO_TR : 0; st.trList = 2; }
@@ -57,7 +57,7 @@ const say2 = (child, adult) => role === 'child' ? child : adult;
 // ---- icons ----
 const ICON = {
   play: 'M8 5v14l11-7z', pause: 'M7 5h4v14H7zM13 5h4v14h-4z', find: 'M10 3a7 7 0 105 12l5 5 2-2-5-5A7 7 0 0010 3zm0 3a4 4 0 110 8 4 4 0 010-8z', mark: 'M6 3h12v18l-6-4.500L6 21z', next: 'M6 5l9 7-9 7zM16 5h3v14h-3z', prev: 'M18 5l-9 7 9 7zM5 5h3v14H5z',
-  ear: 'M4 9v6h4l5 5V4L8 9zM16 8a5 5 0 010 8v-2a3 3 0 000-4z', star: 'M12 2l3 6.6 7 .8-5.200 4.800 1.400 7L12 17.700 5.800 21.200l1.400-7L2 9.400l7-.8z', check: 'M9 17.500L3.500 12l2-2L9 13.500 18.500 4l2 2z', back: 'M15 4l2 2-6 6 6 6-2 2-8-8z'
+  ear: 'M4 9v6h4l5 5V4L8 9zM16 8a5 5 0 010 8v-2a3 3 0 000-4z', star: 'M12 2l3 6.6 7 .8-5.200 4.800 1.400 7L12 17.700 5.800 21.200l1.400-7L2 9.400l7-.8z', check: 'M9 17.500L3.500 12l2-2L9 13.500 18.500 4l2 2z', back: 'M15 4l2 2-6 6 6 6-2 2-8-8z', fwd: 'M9 4L7 6l6 6-6 6 2 2 8-8z'
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
@@ -85,6 +85,8 @@ function paintWord(el, text, ranges) {           // ranges: [[colour, from, to]]
 const colours = w => w[1].map(([r, a, b]) => [RULES[r][0], a, b]);
 const wordHTML = (n, i, j) => `<span class="w" data-w="${n}:${i}:${j}"></span>`;
 const ayahHTML = (n, i) => S(n).a[i].w.map((_, j) => wordHTML(n, i, j)).join(' ');
+// the number never leaves the last word of its ayah
+const numberedHTML = (n, i) => { const w = S(n).a[i].w.map((_, j) => wordHTML(n, i, j)); return [...w.slice(0, -1), `<span class="end">${w.at(-1)}&nbsp;<span class="num">${arNum(i + 1)}</span></span>`].join(' '); };
 const wordAt = id => { const [n, i, j] = id.split(':').map(Number); return S(n).a[i].w[j]; };
 function paintAll(root = app) { for (const el of $$('.w[data-w]', root)) { const w = wordAt(el.dataset.w); paintWord(el, w[0], colours(w)); } }
 
@@ -150,6 +152,7 @@ const applySize = () => document.documentElement.style.setProperty('--k', SIZES[
 // ---- word card: hear one word, see its rules ----
 let sheetFrom = null;
 function openSheet(id) {
+  sheet.className = '';
   const [n, i, j] = id.split(':').map(Number), w = wordAt(id); sheetFrom = id;
   const full = S(n).full;
   const rs = [...new Set(w[1].map(r => r[0]))];
@@ -158,21 +161,91 @@ function openSheet(id) {
     ${rs.length ? `<ul class="rules">${rs.map(r => `<li><i class="b-${RULES[r][0]}"></i><div><b>${COLORS[RULES[r][0]].name}: ${RULES[r][1]}</b><p>${RULES[r][2]}</p></div></li>`).join('')}</ul>` : '<p>Здесь нет особых правил. Читайте слово ровно.</p>'}
     <button class="plain" id="closeSheet">Закрыть</button></div>`;
   sheet.hidden = false; paintAll(sheet);
-  $('#hearWord').onclick = () => say(n, i, full ? {from: j} : {}); $('#closeSheet').onclick = closeSheet;
+  $('#hearWord').onclick = () => say(n, i, full ? {from: j} : {}).then(ok => { if (ok && !full && document.body.classList.contains('mushaf')) credit([[n, i]]); }); $('#closeSheet').onclick = closeSheet;
   $('#hearWord').focus({preventScroll: true}); if (full) say(n, i, {from: j});
 }
-function closeSheet() { sheet.hidden = true; stop(); $(`#app .w[data-w="${sheetFrom}"]`)?.focus?.(); }
+function closeSheet() { sheet.hidden = true; sheet.className = ''; stop(); $$('.ay.sel').forEach(e => { e.classList.remove('sel'); e.focus({preventScroll: true}); }); $(`#app .w[data-w="${sheetFrom}"]`)?.focus?.(); }
 sheet.onclick = e => { if (e.target === sheet) closeSheet(); };
 addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) closeSheet(); });
+
+// ================= Goal for the day =================
+// st.read[day] = {n: ayat read, ok: goal reached, a: which ones, kept for the last days only}; the day is the phone's local date
+const GOALS = [3, 5, 10, 20, 0], WEEK = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+const goalOf = () => st.goal ?? (role === 'child' ? 3 : 5);
+const idOf = (n, i) => `${n}:${i + 1}`;
+const readToday = () => new Set(st.read[day0()]?.a);
+function credit(list) {                  // returns how many of them are new today
+  const d = day0(), x = st.read[d] || {n: 0, a: []}, had = new Set(x.a), k = had.size, goal = goalOf(), was = x.n;
+  list.forEach(([n, i]) => had.add(idOf(n, i)));
+  const fresh = had.size - k; if (!fresh) return 0;
+  x.a = [...had]; x.n += fresh; if (goal && x.n >= goal) x.ok = 1; st.read[d] = x;
+  for (const q in st.read) if (q < d - 2) delete st.read[q].a;
+  save(); drawDaily();
+  if (goal && was < goal && x.n >= goal) toast(say2('Молодец! Цель на сегодня выполнена.', 'Цель на сегодня выполнена. Хороший день.'));
+  return fresh;
+}
+function streak() { let d = day0(), k = 0; if (!st.read[d]?.ok) d--; while (st.read[d]?.ok) { k++; d--; } return k; }
+const todayText = () => { const n = st.read[day0()]?.n || 0, g = goalOf(); return 'Сегодня: ' + (g ? `${n} из ${g} аятов` : ayatN(n)); };
+let shownDay = null;
+function drawDaily() {
+  const box = $('#daily'), d = day0(); shownDay = d; drawRead(); if (!box) return;
+  const n = st.read[d]?.n || 0, g = goalOf(), k = streak(), past = Object.keys(st.read).some(q => q < d);
+  $('#dayText').textContent = todayText();
+  $('#dayBar').hidden = !g; $('#dayBar i').style.width = g ? Math.min(100, n / g * 100) + '%' : 0;
+  $('#dayNote').textContent = !g ? '' : [n >= g ? 'Цель выполнена.' : '', k ? `${k} ${plural(k, 'день', 'дня', 'дней')} подряд` : past ? 'Начнём снова' : ''].filter(Boolean).join(' ');
+  $('#week').innerHTML = [6, 5, 4, 3, 2, 1, 0].map(b => { const x = st.read[d - b], w = WEEK[(d - b + 4) % 7];
+    return `<li class="${x?.ok ? 'ok' : x?.n ? 'some' : ''}" aria-label="${w}: ${x?.n ? ayatN(x.n) + (x.ok ? ', цель выполнена' : '') : 'нет чтения'}"><i>${x?.ok ? ic('check') : x?.n || ''}</i><span>${b ? w : 'сегодня'}</span></li>`; }).join('');
+}
+const dailyHTML = () => `<div id="daily"><div class="dayrow"><b id="dayText"></b><select id="goal" aria-label="Цель на день">${GOALS.map(g => `<option value="${g}" ${g === goalOf() ? 'selected' : ''}>${g ? `Цель: ${g}` : 'Без цели'}</option>`).join('')}</select></div>
+  <div class="prog" id="dayBar"><i></i></div><p id="dayNote" role="status"></p><ul id="week" aria-label="Последние 7 дней"></ul></div>`;
+function bindDaily() {
+  drawDaily();
+  $('#goal').onchange = e => { st.goal = +e.target.value; const x = st.read[day0()]; if (x && st.goal && x.n >= st.goal) x.ok = 1; save(); drawDaily(); };
+}
+// «Прочитано» buttons in both views
+function drawRead() {
+  const had = readToday();
+  $$('[data-read]').forEach(b => { const on = had.has(b.dataset.read); if (b.innerHTML && (b.getAttribute('aria-pressed') === 'true') === on) return; b.setAttribute('aria-pressed', on); b.innerHTML = ic('check') + (on ? 'Засчитано' : 'Прочитано'); });
+  const p = $('#pageRead'); if (p && pageNo) { const all = ayatOf(pageNo).every(([n, i]) => had.has(idOf(n, i))); p.setAttribute('aria-pressed', all); p.innerHTML = ic('check') + (all ? 'Страница засчитана' : 'Прочитал страницу'); }
+}
+function markRead(id) {
+  const [n, a] = id.split(':').map(Number), goal = goalOf(), was = st.read[day0()]?.n || 0, k = credit([[n, a - 1]]);
+  placeRead({n, i: a - 1});
+  if (!k) toast('Этот аят сегодня уже засчитан.'); else if (!(goal && was < goal && was + k >= goal)) toast('Засчитано. ' + todayText());
+}
+// where to continue: a place the person marked or read on purpose wins over one that was only listened to or leafed through
+const placeSeen = p => { st.heard = p; if (!st.mark) st.seen = null; save(); };
+const placeRead = p => { st.heard = st.seen = p; save(); drawMarks(); };
+const placeMark = p => { st.mark = same(st.mark, p) ? null : p; st.seen = null; save(); drawMarks(); toast(st.mark ? `Место сохранено: ${placeOf(p)}. В следующий раз откроем здесь.` : 'Закладка убрана.'); };
+// a new day may begin while the app is open
+const newDay = () => { if (role && shownDay !== null && shownDay !== day0()) drawDaily(); };
+document.addEventListener('visibilitychange', newDay); setInterval(newDay, 20000);
 
 // ================= 1. Mushaf =================
 const M = {i: 0, playing: false};
 let target = null, opened = false;        // ayah to open at; whether the saved place was already offered
 const PAUSES = [['ۘ', 'Остановитесь обязательно'], ['ۗ', 'Лучше остановиться'], ['ۚ', 'Можно остановиться, можно продолжить'], ['ۖ', 'Можно остановиться, лучше продолжить'], ['ۛ', 'Стоит парой: остановитесь только на одном из двух']];
 function open(n, i = null) { stop(); st.last = n; target = i; save(); if (location.hash === '#mushaf') render(); else location.hash = 'mushaf'; }
+// the same top for both views
+const readHead = n => `${dailyHTML()}
+    <div class="views" role="group" aria-label="Как читать"><button data-view="ayah" aria-pressed="${!paged()}">По аятам</button><button data-view="page" aria-pressed="${paged()}">Страницей</button></div>
+    <form class="find" role="search"><label for="q">Найти суру и аят</label><div><input id="q" type="search" placeholder="мулк 12" autocomplete="off" enterkeyhint="search"><button class="main">${ic('find')}Найти</button></div><div id="hits" role="status"></div></form>
+    <div id="places"></div>
+    <div class="pick"><label for="surah">Сура</label><select id="surah">${surahOptions(n)}</select></div>
+    <div class="tune">${sizeCtl()}<button id="slow" aria-pressed="${st.rate < 1}">Медленно</button></div>`;
+const STOPS = `<details class="stops"><summary>Знаки остановки</summary><ul>${PAUSES.map(([c, t]) => `<li><b class="ar" lang="ar">ـ${c}</b>${t}</li>`).join('')}</ul></details>`;
+const trPick = () => `<label for="tr">Перевод</label><select id="tr">${TR.map(([t], i) => `<option value="${i}" ${i === st.tr ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+function bindHead() {
+  bindDaily(); drawMarks(); finder();
+  $('#surah').onchange = e => open(+e.target.value);
+  $('#slow').onclick = e => { st.rate = st.rate < 1 ? 1 : .75; au.playbackRate = st.rate; e.currentTarget.setAttribute('aria-pressed', st.rate < 1); save(); };
+  $$('[data-view]').forEach(b => b.onclick = () => { if (b.dataset.view === st.view) return; const p = nowAt; stop(); st.view = b.dataset.view; st.last = p.n; target = p.i; save(); render(); });
+}
+let nowAt = {n: 1, i: 0};                 // the ayah both views agree on
 async function mushaf() {
-  if (!opened && location.hash !== '#search') { const p = st.mark || (st.heard?.i ? st.heard : null); if (p && target === null) { st.last = p.n; target = p.i; toast('Продолжаем: ' + placeOf(p)); } }
+  if (!opened && location.hash !== '#search') { const p = st.seen || st.mark || (st.heard?.i ? st.heard : null); if (p && target === null) { st.last = p.n; target = p.i; toast('Продолжаем: ' + placeOf(p) + (paged() ? ', страница ' + pageOf(p.n, p.i) : '')); } }
   opened = true;
+  if (paged()) return pageView();
   const n = st.last, me = runId;
   if (!S(n)) {
     app.innerHTML = '<section class="mushaf"><p class="wait" role="status">Открываем суру…</p></section>';
@@ -181,29 +254,25 @@ async function mushaf() {
   }
   const s = S(n), at = target; target = null; M.playing = false; M.i = at ?? 0;
   app.innerHTML = `<section class="mushaf">
-    <form class="find" role="search"><label for="q">Найти суру и аят</label><div><input id="q" type="search" placeholder="мулк 12" autocomplete="off" enterkeyhint="search"><button class="main">${ic('find')}Найти</button></div><div id="hits" role="status"></div></form>
-    <div id="places"></div>
-    <div class="pick"><label for="surah">Сура</label><select id="surah">${surahOptions(n)}</select></div>
-    <div class="tune">${sizeCtl()}<button id="slow" aria-pressed="${st.rate < 1}">Медленно</button></div>
+    ${readHead(n)}
     <div class="unwan">${starBand()}<div><b class="ar" dir="rtl" lang="ar">${s.ar}</b><span>${s.ru}, ${ayatN(s.a.length)}</span></div></div>
     ${legend()}
-    <details class="stops"><summary>Знаки остановки</summary><ul>${PAUSES.map(([c, t]) => `<li><b class="ar" lang="ar">ـ${c}</b>${t}</li>`).join('')}</ul></details>
+    ${STOPS}
     ${n === 1 || n === 9 ? '' : BASMALA}
-    <ol class="ayat">${s.a.map((a, i) => `<li data-a="${i}"><p class="ar" dir="rtl" lang="ar">${ayahHTML(n, i)}&nbsp;<span class="num">${arNum(i + 1)}</span></p><p class="tr"></p><div class="notes"></div>
-      <div class="acts"><button class="hear" data-hear="${i}">${ic('ear')}Слушать аят ${i + 1}</button><button class="mark" data-mark="${i}"></button></div></li>`).join('')}</ol>
-    <div class="foot"><label for="tr">Перевод</label><select id="tr">${TR.map(([t], i) => `<option value="${i}" ${i === st.tr ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <ol class="ayat">${s.a.map((a, i) => `<li data-a="${i}"><p class="ar" dir="rtl" lang="ar">${numberedHTML(n, i)}</p><p class="tr"></p><div class="notes"></div>
+      <div class="acts"><button class="hear" data-hear="${i}">${ic('ear')}Слушать аят ${i + 1}</button><button class="read1" data-read="${n}:${i + 1}"></button><button class="mark" data-mark="${i}"></button></div></li>`).join('')}</ol>
+    <div class="foot">${trPick()}
       <button class="plain" id="nextS">${n < 114 ? 'Следующая: ' + nameOf(n + 1) : 'К началу: Аль-Фатиха'}</button>
       ${s.full ? '<button class="main wide" id="toHifz">Учить эту суру наизусть</button>' : ''}</div>
     </section>
     <div class="bar"><button id="prevA" aria-label="Предыдущий аят">${ic('prev')}</button><button id="playA" class="main"></button><button id="nextA" aria-label="Следующий аят">${ic('next')}</button><button id="findA">${ic('find')}Найти</button></div>`;
-  paintAll(); drawTr(); drawPlay(); drawMarks(); warmSurah(n); finder();
-  $('#surah').onchange = e => open(+e.target.value);
+  nowAt = {n, i: M.i};
+  paintAll(); drawTr(); drawPlay(); warmSurah(n); bindHead();
   if (s.full) $('#toHifz').onclick = () => goHifz(n);
   $('#nextS').onclick = () => open(n % 114 + 1);
   $('#tr').onchange = e => { st.tr = +e.target.value; save(); drawTr(); };
   $('#playA').onclick = () => M.playing ? (M.playing = false, stop(), drawPlay()) : run(M.i);
   $('#prevA').onclick = () => run(Math.max(0, M.i - 1)); $('#nextA').onclick = () => run(Math.min(s.a.length - 1, M.i + 1));
-  $('#slow').onclick = e => { st.rate = st.rate < 1 ? 1 : .75; au.playbackRate = st.rate; e.currentTarget.setAttribute('aria-pressed', st.rate < 1); save(); };
   $('#findA').onclick = () => { scrollTo(0, 0); $('#q').focus(); };
   if (location.hash === '#search') $('#q').focus(); else if (at !== null) reach(at); else scrollTo(0, 0);
 }
@@ -226,8 +295,8 @@ function finder() {
 const same = (p, q) => !!p && !!q && p.n === q.n && p.i === q.i;
 function drawMarks() {
   $$('.mark').forEach(b => { const on = same(st.mark, {n: st.last, i: +b.dataset.mark}); if (b.innerHTML && (b.getAttribute('aria-pressed') === 'true') === on) return; b.setAttribute('aria-pressed', on); b.innerHTML = ic('mark') + (on ? 'Место сохранено' : 'Сохранить место'); });
-  const box = $('#places'); if (!box) return;
-  const list = [st.mark && ['Продолжить с закладки', st.mark], st.heard && !same(st.heard, st.mark) && ['Недавно слушали', st.heard]].filter(Boolean);
+  const box = $('#places'); if (!box) return; const last = st.seen || st.heard;
+  const list = [st.mark && ['Продолжить с закладки', st.mark], last && !same(last, st.mark) && ['Недавно читали', last]].filter(Boolean);
   box.innerHTML = list.map(([t, p]) => `<button data-open="${p.n}:${p.i}">${ic('mark')}<span><b>${t}</b>${placeOf(p)}</span></button>`).join('');
 }
 function drawTr() { $$('.ayat .tr').forEach((p, i) => { p.hidden = st.tr === NO_TR; p.textContent = p.hidden ? '' : trText(st.last, i, st.tr); p.nextElementSibling.innerHTML = notesHTML(st.last, i, st.tr); }); }
@@ -241,13 +310,98 @@ async function run(i, only = false) {
   const n = st.last, me = ++runId; M.playing = true;
   if (i === 0 && n !== 1 && n !== 9 && !only) { M.i = 0; drawPlay(); const ok = await say(1, 0); if (me !== runId || !ok) { if (me === runId) { M.playing = false; drawPlay(); } return; } }
   for (; i < S(n).a.length; i++) {
-    M.i = i; st.heard = {n, i}; save(); drawPlay(); drawMarks(); if (!S(n).full && S(n).a[i + 1]) { const x = new Audio(src(n, i + 1)); x.preload = 'auto'; }
+    M.i = i; nowAt = {n, i}; placeSeen(nowAt); drawPlay(); drawMarks(); if (!S(n).full && S(n).a[i + 1]) { const x = new Audio(src(n, i + 1)); x.preload = 'auto'; }
     $(`.ayat li[data-a="${i}"]`)?.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
-    const ok = await say(n, i); if (me !== runId) return;
+    const ok = await say(n, i); if (ok) credit([[n, i]]); if (me !== runId) return;
     if (!ok || only) { M.playing = false; drawPlay(); return; }
   }
   M.playing = false; M.i = 0; drawPlay();
 }
+
+// ---- the same section, page by page. PAGES and JUZ (pages.js) hold the first ayah of each page and juz ----
+const paged = () => st.view === 'page' && !!window.PAGES;
+const spot = (list, n, i) => { let a = 0, b = list.length - 1; while (a < b) { const m = (a + b + 1) >> 1, [s, y] = list[m]; if (s < n || (s === n && y <= i + 1)) a = m; else b = m - 1; } return a + 1; };
+const pageOf = (n, i) => spot(PAGES, n, i), juzOf = (n, i) => spot(JUZ, n, i);
+const LAST = 604;
+function ayatOf(p) {                      // [[surah, index]] on the page
+  let [n, a] = PAGES[p - 1]; const [en, ea] = PAGES[p] || [115, 1], out = [];
+  while (n < en || (n === en && a < ea)) { out.push([n, a - 1]); if (++a > INDEX[n - 1][3]) { n++; a = 1; } }
+  return out;
+}
+let pageNo = 0;
+function pageView() {
+  const at = target, n = st.last; target = null; M.playing = false;
+  app.innerHTML = `<section class="mushaf paged">
+    ${readHead(n)}
+    <div id="page"></div>
+    <button class="main wide" id="pageRead"></button>
+    <form id="jump"><label for="pno">Страница</label><input id="pno" type="number" inputmode="numeric" min="1" max="${LAST}" required><button>Перейти</button></form>
+    <div class="foot">${trPick()}</div>
+    ${legend()}${STOPS}
+    </section>
+    <div class="bar turnbar"><button id="nextP">${ic('back')}Следующая страница</button><button id="prevP">Предыдущая${ic('fwd')}</button></div>`;
+  pageNo = 0; bindHead();
+  $('#nextP').onclick = () => turn(1); $('#prevP').onclick = () => turn(-1);
+  $('#tr').onchange = e => { st.tr = +e.target.value; save(); };
+  $('#jump').onsubmit = e => { e.preventDefault(); const p = +$('#pno').value; if (p >= 1 && p <= LAST) { $('#pno').blur(); showPage(p, null, true); } };
+  $('#pageRead').onclick = () => {
+    const goal = goalOf(), was = st.read[day0()]?.n || 0, k = credit(ayatOf(pageNo)), [s, a] = PAGES[pageNo] || PAGES[pageNo - 1];
+    placeRead({n: s, i: a - 1});
+    if (!k) toast('Эта страница сегодня уже засчитана.'); else if (!(goal && was < goal && was + k >= goal)) toast(`Засчитано: ${ayatN(k)}. ${todayText()}`);
+  };
+  let from = null; const box = $('#page');      // as in a printed mushaf, the next page is on the left: it is pulled to the right
+  box.addEventListener('touchstart', e => { const t = e.touches[0]; from = e.touches.length === 1 && t.clientX > 20 && t.clientX < innerWidth - 20 ? [t.clientX, t.clientY] : null; }, {passive: true});
+  box.addEventListener('touchend', e => { if (!from) return; const t = e.changedTouches[0], x = t.clientX - from[0], y = t.clientY - from[1]; from = null; if (Math.abs(x) > 60 && Math.abs(x) > 2 * Math.abs(y)) turn(x > 0 ? 1 : -1); }, {passive: true});
+  showPage(pageOf(n, at ?? 0), at, at !== null && location.hash !== '#search');
+  if (location.hash === '#search') $('#q').focus(); else if (at === null) scrollTo(0, 0);
+}
+const turn = d => { const p = pageNo + d; if (p >= 1 && p <= LAST) { const [n, a] = PAGES[p - 1]; showPage(p, null, true); placeSeen({n, i: a - 1}); drawMarks(); } };
+addEventListener('keydown', e => { if (!$('#page') || !sheet.hidden || /INPUT|SELECT/.test(e.target.tagName)) return; if (e.key === 'ArrowLeft') turn(1); else if (e.key === 'ArrowRight') turn(-1); });
+async function showPage(p, at, scroll) {
+  stop(); pageNo = p; const me = ++runId, list = ayatOf(p), surahs = [...new Set(list.map(x => x[0]))], box = $('#page');
+  const first = list[0], juz = [...new Set([juzOf(...first), juzOf(...list.at(-1))])];
+  nowAt = at === null ? {n: first[0], i: first[1]} : {n: st.last, i: at}; st.last = nowAt.n; save(); $('#surah').value = st.last;
+  $('#prevP').disabled = p === 1; $('#nextP').disabled = p === LAST; $('#pno').value = p; drawRead();
+  const head = `<header class="phead"><b>${surahs.map(nameOf).join(', ')}</b><span>Джуз ${juz.join(' и ')}</span><span>Страница ${p}</span></header>`;
+  if (!surahs.every(S)) {
+    box.innerHTML = head + '<p class="wait" role="status">Открываем страницу…</p>';
+    try { await Promise.all(surahs.map(load)); } catch { if (me === runId) { box.innerHTML = head + '<p class="wait">Страница не загрузилась. Проверьте интернет.</p><button class="main" id="again">Попробовать ещё раз</button>'; $('#again').onclick = () => showPage(p, at, scroll); } return; }
+    if (me !== runId) return;
+  }
+  clearPaint();
+  box.innerHTML = head + surahs.map(n => {
+    const mine = list.filter(x => x[0] === n), s = S(n);
+    return (mine[0][1] ? '' : `<div class="unwan">${starBand()}<div><b class="ar" dir="rtl" lang="ar">${s.ar}</b><span>${s.ru}, ${ayatN(s.a.length)}</span></div></div>${n === 1 || n === 9 ? '' : BASMALA}`) +
+      `<p class="txt ar" dir="rtl" lang="ar">${mine.map(([, i]) => `<span class="ay" role="button" tabindex="0" data-ay="${n}:${i}">${numberedHTML(n, i)}</span>`).join(' ')}</p>`;
+  }).join('');
+  paintAll(box);
+  if (at !== null) $(`.ay[data-ay="${nowAt.n}:${at}"]`)?.classList.add('here');
+  if (scroll) { const a = at !== null && $('.ay.here'), y = a && a.getBoundingClientRect().top - box.getBoundingClientRect().top > innerHeight * .6 ? a.getBoundingClientRect().top - 90 : box.getBoundingClientRect().top - 8; scrollBy(0, y); }
+  for (const q of [p + 1, p - 1]) if (q >= 1 && q <= LAST) for (const [n] of [ayatOf(q)[0], ayatOf(q).at(-1)]) load(n).catch(() => {});
+}
+// tapped ayah: translation, footnote and actions at the bottom
+function ayahSheet(id) {
+  const [n, i] = id.split(':').map(Number), el = $(`.ay[data-ay="${id}"]`), p = {n, i}; sheetFrom = null; nowAt = p; stop();
+  $$('.ay.sel,.ay.here').forEach(e => e.classList.remove('sel', 'here')); el.classList.add('sel');
+  sheet.className = 'low';
+  sheet.innerHTML = `<div class="card" role="dialog" aria-label="${placeOf(p)}"><div class="cardhead"><b>${placeOf(p)}</b><button class="plain" id="closeSheet">Закрыть</button></div>
+    <div class="cardtext">${st.tr === NO_TR ? '' : `<p class="tr">${trText(n, i, st.tr)}</p>`}<div class="notes">${notesHTML(n, i, st.tr)}</div></div>
+    <div class="acts"><button class="main" id="hearAy"></button><button class="read1" data-read="${idOf(n, i)}"></button><button class="mark" id="markAy"></button></div></div>`;
+  sheet.hidden = false; drawRead();
+  const mark = () => { const on = same(st.mark, p); $('#markAy').setAttribute('aria-pressed', on); $('#markAy').innerHTML = ic('mark') + (on ? 'Место сохранено' : 'Сохранить место'); };
+  const hear = on => { const b = $('#hearAy'); if (b) { b.dataset.on = on ? 1 : ''; b.innerHTML = on ? ic('pause') + 'Остановить' : ic('ear') + 'Слушать'; } };
+  mark(); hear(false);
+  $('#closeSheet').onclick = closeSheet; $('#markAy').onclick = () => { placeMark(p); mark(); };
+  $('.card [data-read]').onclick = () => markRead(idOf(n, i));
+  const mine = $('.card');
+  $('#hearAy').onclick = async () => {
+    if ($('#hearAy').dataset.on) { stop(); return hear(false); }
+    hear(true); placeSeen(p); drawMarks(); const ok = await say(n, i); if (ok) credit([[n, i]]); if (mine.isConnected) hear(false);
+  };
+  const top = el.getBoundingClientRect().top; if (top < 10 || top > innerHeight * .3) scrollBy(0, top - 70);
+  $('#hearAy').focus({preventScroll: true});
+}
+addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.ay) { e.preventDefault(); ayahSheet(e.target.dataset.ay); } });
 
 // ================= 2. Lesson path =================
 const lessonTitle = l => l.type === 'read' ? S(l.n).ru : l.title;
@@ -396,14 +550,16 @@ function recorder() {
 
 // ---- events and routing ----
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-lesson],[data-hifz],[data-say],[data-hear],[data-size],[data-mark],[data-open],.w'); if (!t || sheet.contains(t)) return;
+  const t = e.target.closest('[data-lesson],[data-hifz],[data-say],[data-hear],[data-size],[data-mark],[data-open],[data-read],.ay,.w'); if (!t || sheet.contains(t)) return;
+  const ay = e.target.closest('.ay'); if (ay) return ayahSheet(ay.dataset.ay);
   const d = t.dataset;
   if (d.lesson) startLesson(+d.lesson);
   else if (d.hifz) startHifz(+d.hifz);
   else if (d.say) { const [n, i, j] = d.say.split(':').map(Number); say(n, i, {from: j}); }
   else if (d.hear) run(+d.hear, true);
   else if (d.open) { const [n, i] = d.open.split(':'); open(+n, i === '' ? null : +i); }
-  else if (d.mark) { const p = {n: st.last, i: +d.mark}; st.mark = same(st.mark, p) ? null : p; save(); drawMarks(); toast(st.mark ? `Место сохранено: ${placeOf(p)}. В следующий раз откроем здесь.` : 'Закладка убрана.'); }
+  else if (d.mark) { nowAt = {n: st.last, i: +d.mark}; placeMark(nowAt); }
+  else if (d.read) { const [n, a] = d.read.split(':').map(Number); nowAt = {n, i: a - 1}; markRead(d.read); }
   else if (d.size) { st.size = Math.max(0, Math.min(3, st.size + +d.size)); applySize(); save(); }
   else if (d.w && !t.closest('button')) {
     const [n, i, j] = d.w.split(':').map(Number);
@@ -442,7 +598,7 @@ function render() {
   wanted = null;
 }
 $('#who').onclick = welcome;
-addEventListener('hashchange', () => { stop(); sheet.hidden = true; L = H = null; scrollTo(0, 0); render(); });
+addEventListener('hashchange', () => { stop(); sheet.hidden = true; sheet.className = ''; L = H = null; scrollTo(0, 0); render(); });
 if (role) { loadState(); applySize(); }
 render();
 }
