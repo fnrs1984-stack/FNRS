@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Коран для начинающих</title>
+<meta name="claude:search" content="Приложение, чтобы научиться читать Коран: весь Коран для чтения, поиск вида «мулк 12», закладка, уроки по 20 коротким сурам, цветной таджвид, чтец Айман Сувейд. При входе спрашивает, кто учится, ребёнок или взрослый. Разделы: чтение вслед за чтецом, уроки с буквами и заданиями, заучивание наизусть. Крупный арабский текст, подсветка слова за чтецом, перевод на русский. Quran learning app, tajweed, Noorani Qaida, hifz.">
+<link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-180.png">
+<meta name="apple-mobile-web-app-title" content="Коран">
+<meta name="theme-color" content="#123a8c">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand"><h1>Коран для начинающих</h1><button id="who" aria-label="Сменить ученика"></button></div>
+  <nav id="tabs" aria-label="Разделы">
+    <a href="#mushaf"><b>Читать</b><span>вместе с чтецом</span></a>
+    <a href="#path"><b>Уроки</b><span>буквы и правила</span></a>
+    <a href="#hifz"><b>Наизусть</b><span id="due">учим по аяту</span></a>
+  </nav>
+</header>
+<aside id="install" hidden></aside>
+<main id="app"></main>
+<p id="offline" role="status" hidden></p>
+<div id="sheet" hidden></div>
+<script src="surahs.js"></script>
+<script src="data.js"></script>
+<script src="search.js"></script>
+<script src="lessons.js"></script>
+<script src="app.js"></script>
+<script src="install.js"></script>
+</body>
+</html>
