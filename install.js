@@ -41,6 +41,9 @@ async function keepAudio() {
     if (!await freshText(n)) whole = false;
   }
   if (whole) try { localStorage.setItem(DONE, V); } catch {}
+  // the second text, for the Madinah font
+  const more = INDEX.map(([n]) => n).filter(n => !SURAHS.some(s => s.n === n)).map(n => `hafs/${pad(n)}.json`);
+  await Promise.all([0, 1, 2, 3].map(async () => { while (more.length) { const f = more.shift(); try { if (!await shell.match(f)) await shell.add(f); } catch { whole = false; } } }));
   const have = new Set((await c.keys()).map(r => r.url)), todo = all.filter(u => !have.has(u));
   let left = todo.length;
   const draw = () => { note.hidden = false; note.textContent = left ? `Сохраняем чтение для работы без интернета: ${Math.round((all.length - left) / all.length * 100)}%` : 'Весь текст и чтение 21 суры сохранены для работы без интернета.'; };
@@ -48,6 +51,6 @@ async function keepAudio() {
   if (left) navigator.storage?.persist?.().catch(() => {});
   let failed = false;
   await Promise.all([0, 1, 2, 3].map(async () => { while (todo.length && !failed) { const u = todo.shift(); try { await c.add(u); left--; draw(); } catch { failed = true; } } }));
-  if (failed) note.textContent = 'Чтение сохранено не полностью. Продолжим, когда появится интернет.';
+  if (failed || !whole) note.textContent = 'Текст и чтение сохранены не полностью. Продолжим, когда появится интернет.';
 }
 }

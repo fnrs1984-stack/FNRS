@@ -7,12 +7,21 @@ const S = n => book.get(n);
 const nameOf = n => INDEX[n - 1][1];
 const placeOf = p => `${nameOf(p.n)}, аят ${p.i + 1}`;
 const fileOf = n => `data/${String(n).padStart(3, '0')}.json`;
+// the same words written the way the Madinah font needs them (hafs.js, hafs/NNN.json); the first text stays for Amiri, search and rules
+const hafs = new Map(Object.entries(window.HAFS || {}).map(([n, a]) => [+n, a]));
+let fits = true;                         // whether this browser draws the Madinah font correctly, see tryFont
+const medina = () => st.font !== 'amiri' && fits;
+const has = n => book.has(n) && (!medina() || hafs.has(n));
+async function loadHafs(n) { const r = await fetch(`hafs/${String(n).padStart(3, '0')}.json`); if (!r.ok) throw Error(r.status); hafs.set(n, await r.json()); }
 async function load(n) {
+  // without the second text the surah is still shown, in Amiri
+  const second = medina() && !hafs.has(n) ? loadHafs(n).catch(() => {}) : null;
   if (!book.has(n)) {
     const r = await fetch(fileOf(n)); if (!r.ok) throw Error(r.status);
     let s = await r.json(); if (s.a[0].tr.length < 4) s = await freshText(n) || s;
     book.set(n, s);
   }
+  await second;
   return book.get(n);
 }
 // a copy saved on the phone before al-Muntakhab was added: replace it, or keep it when there is no internet
@@ -46,7 +55,7 @@ const put = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 let role = KEYS[get(ROLE)] ? get(ROLE) : null, st;
 const memory = {}, before = get(ROLE) ? null : get(KEYS.adult);   // progress saved before profiles existed
 function loadState() {
-  st = {size: role === 'child' ? 1 : 2, rate: 1, tr: 0, last: 1, done: {}, hifz: {}, reps: 3, read: {}, view: 'ayah'};
+  st = {size: role === 'child' ? 1 : 2, rate: 1, font: 'hafs', tr: 0, last: 1, done: {}, hifz: {}, reps: 3, read: {}, view: 'ayah'};
   try { st = {...st, ...JSON.parse(memory[role] || get(KEYS[role]) || before || '{}')}; } catch {}
   // the list of translations changed: everyone gets al-Muntakhab once, «Без перевода» (it was number 3) stays
   if (st.trList !== 2) { st.tr = st.tr === 3 ? NO_TR : 0; st.trList = 2; }
@@ -61,34 +70,80 @@ const ICON = {
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
-// ---- tajweed colours: ranges are painted without cutting the word, so letters stay joined ----
-const HL = !!(window.CSS && CSS.highlights && window.Highlight);
-const marks = {};
-if (HL) for (const c of [...Object.keys(COLORS), 'focus']) CSS.highlights.set('t-' + c, marks[c] = new Highlight());
-const clearPaint = () => { if (HL) for (const h of Object.values(marks)) h.clear(); };
-function paintWord(el, text, ranges) {           // ranges: [[colour, from, to]]
-  el.textContent = text;
-  if (!ranges.length) return;
-  if (HL) {
-    const node = el.firstChild;
-    for (const [c, a, b] of ranges) { const r = document.createRange(); r.setStart(node, a); r.setEnd(node, b); marks[c].add(r); }
-  } else {
-    let pos = 0; const parts = [];
-    for (const [c, a, b] of [...ranges].sort((x, y) => x[1] - y[1])) {
-      if (a < pos) continue;
-      if (a > pos) parts.push(text.slice(pos, a));
-      const s = document.createElement('span'); s.className = 't-' + c; s.textContent = text.slice(a, b); parts.push(s); pos = b;
-    }
-    parts.push(text.slice(pos)); el.replaceChildren(...parts);
+// ---- tajweed colours: always by whole letters, each with everything written on it, so that no letter is cut ----
+function letters(t) {                    // [[from, to]]; pause marks and the signs ۞ ۩ belong to no letter
+  const out = [];
+  for (let i = 0; i < t.length; i++) {
+    if (/[\u06d6-\u06db\u06de\u06e9 ]/.test(t[i])) continue;
+    if (out.length && (/\p{Mn}/u.test(t[i]) || (t[i] === '\u0640' && !/[\u0654\u0655\u06e7\u06e8]/.test(t[i + 1] || '')))) out.at(-1)[1] = i + 1;
+    else out.push([i, i + 1]);
+  }
+  return out;
+}
+function pieces(t, ranges) {             // [[colour or '', from, to]] over the whole word; of two rules on one letter the later one shows
+  const c = Array(t.length).fill('');
+  for (const [a, b] of letters(t)) for (const [k, f, e] of ranges) if (a < e && b > f) c.fill(k, a, b);
+  const out = []; c.forEach((k, i) => { if (out.length && out.at(-1)[0] === k) out.at(-1)[2] = i + 1; else out.push([k, i, i + 1]); });
+  return out;
+}
+// Chrome joins letters across spans. Safari does not: there the word stays one piece and the colour is laid through it,
+// so the shape of the word never depends on the colours.
+const THROUGH = /Apple/.test(navigator.vendor || '');
+const waiting = new Set();
+function paintWord(el, text, ranges, m = false) {           // ranges: [[colour, from, to]]; m: text for the Madinah font
+  el.classList.toggle('m', m);
+  const k = text.startsWith('۞ ') ? 2 : 0, z = text.endsWith(' ۩') ? text.length - 2 : text.length, word = text.slice(k, z);
+  const t = document.createElement('span'), sign = x => { const e = document.createElement('span'); e.className = 'sign'; e.textContent = x; return e; }; t.className = 't';
+  const ps = pieces(word, ranges.map(([c, a, b]) => [c, a - k, b - k])), any = ps.some(p => p[0]);
+  if (THROUGH || !any) { t.textContent = word; if (any) { t.ps = ps; waiting.add(t); } }
+  else t.append(...ps.map(([c, a, b]) => { if (!c) return word.slice(a, b); const e = document.createElement('span'); e.className = 't-' + c; e.textContent = word.slice(a, b); return e; }));
+  el.replaceChildren(...(k ? [sign('۞'), ' '] : []), t, ...(z < text.length ? [' ', sign('۩')] : []));
+}
+function lay(list) {                     // first measure everything, then change it
+  const all = list.filter(t => t.isConnected).map(t => {
+    const w = t.getBoundingClientRect(), r = document.createRange(), n = t.firstChild; if (!w.width) return null;
+    const at = t.ps.filter(p => p[0]).map(([c, a, b]) => { r.setStart(n, a); r.setEnd(n, b); const q = r.getBoundingClientRect(); return [q.left, q.right, c]; }).sort((x, y) => y[1] - x[1]);
+    return [t, at, w];
+  }).filter(Boolean);
+  for (const [t, at, w] of all) {
+    // the painted box is wider than the word by .35em on each side (.lit in style.css)
+    const pad = t.classList.contains('lit') ? 0 : parseFloat(getComputedStyle(t).fontSize) * .35, right = w.right + pad, full = w.width + 2 * pad;
+    let p = 0; const g = [], f = x => x.toFixed(2) + '%';
+    for (const [l, q, c] of at) { const from = Math.max((right - q) / full * 100, p), to = Math.max((right - l) / full * 100, from); g.push(`currentColor ${f(p)} ${f(from)}`, `var(--${c}) ${f(from)} ${f(to)}`); p = to; }
+    t.style.backgroundImage = `linear-gradient(to left,${g.join(',')},currentColor ${f(p)} 100%)`; t.classList.add('lit');
   }
 }
+const laid = () => { const l = [...waiting]; waiting.clear(); lay(l); };
+// letters stand elsewhere once the font has arrived
+if (THROUGH) document.fonts?.addEventListener?.('loadingdone', () => lay($$('.t').filter(t => t.ps)));
+// Some browsers put the vowel signs of this font on the line instead of above the letter. A wrong sign is worse than another font,
+// so the letter ba is drawn with and without a sign: if the letter itself moves or the sign is not above it, Amiri is used.
+async function tryFont() {
+  const face = '100px "KFGQPC HAFS"'; let good = false;
+  try {
+    if ((await document.fonts.load(face, 'ب')).length) {
+      const x = Object.assign(document.createElement('canvas'), {width: 300, height: 400}).getContext('2d', {willReadFrequently: true}); x.textAlign = 'center';
+      const ink = t => { x.clearRect(0, 0, 300, 400); x.font = face; x.fillText(t, 150, 250); const d = x.getImageData(0, 0, 300, 400).data; let a = 0, b = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 80) { b = Math.floor(i / 1200); a ||= b; } return [a, b]; };
+      const [top, low] = ink('ب'); good = low > 0 && ['بَ', 'بُ'].every(t => { const [a, b] = ink(t); return Math.abs(b - low) < 4 && a < top - 10; });
+    }
+  } catch {}
+  if (good === fits) return; fits = good; fontNote(); paintAll();
+}
+function fontNote() { const f = $('#font'); if (f) { f.value = medina() ? 'hafs' : 'amiri'; $('#fontNote').hidden = fits; f.options[0].disabled = !fits; } }
 const colours = w => w[1].map(([r, a, b]) => [RULES[r][0], a, b]);
 const wordHTML = (n, i, j) => `<span class="w" data-w="${n}:${i}:${j}"></span>`;
 const ayahHTML = (n, i) => S(n).a[i].w.map((_, j) => wordHTML(n, i, j)).join(' ');
 // the number never leaves the last word of its ayah
 const numberedHTML = (n, i) => { const w = S(n).a[i].w.map((_, j) => wordHTML(n, i, j)); return [...w.slice(0, -1), `<span class="end">${w.at(-1)}&nbsp;<span class="num">${arNum(i + 1)}</span></span>`].join(' '); };
+const hafsOf = (n, i, j) => { const w = medina() && hafs.get(n)?.[i][j]; return w ? Array.isArray(w) ? w : [w, []] : null; };
 const wordAt = id => { const [n, i, j] = id.split(':').map(Number); return S(n).a[i].w[j]; };
-function paintAll(root = app) { for (const el of $$('.w[data-w]', root)) { const w = wordAt(el.dataset.w); paintWord(el, w[0], colours(w)); } }
+const shown = id => hafsOf(...id.split(':').map(Number)) || wordAt(id);
+// .pw: a word of the lessons without tajweed colours; with data-c the letter being learned stands out
+function paintAll(root = app) {
+  for (const el of $$('.w[data-w]', root)) { const w = shown(el.dataset.w); paintWord(el, w[0], colours(w), w !== wordAt(el.dataset.w)); }
+  for (const el of $$('.pw', root)) { const w = shown(el.dataset.p), c = el.dataset.c; paintWord(el, w[0], c ? [...w[0]].flatMap((x, i) => norm(x) === c ? [['focus', i, i + 1]] : []) : [], w !== wordAt(el.dataset.p)); }
+  laid();
+}
 
 // ---- player ----
 const au = new Audio(); au.preload = 'auto'; au.preservesPitch = true;
@@ -232,12 +287,15 @@ const readHead = n => `${dailyHTML()}
     <form class="find" role="search"><label for="q">Найти суру и аят</label><div><input id="q" type="search" placeholder="мулк 12" autocomplete="off" enterkeyhint="search"><button class="main">${ic('find')}Найти</button></div><div id="hits" role="status"></div></form>
     <div id="places"></div>
     <div class="pick"><label for="surah">Сура</label><select id="surah">${surahOptions(n)}</select></div>
-    <div class="tune">${sizeCtl()}<button id="slow" aria-pressed="${st.rate < 1}">Медленно</button></div>`;
+    <div class="tune">${sizeCtl()}<button id="slow" aria-pressed="${st.rate < 1}">Медленно</button></div>
+    <div class="fontrow"><label for="font">Шрифт Корана</label><select id="font"><option value="hafs">Мединский</option><option value="amiri" ${medina() ? '' : 'selected'}>Amiri</option></select><p id="fontNote" hidden>Мединский шрифт на этом устройстве не показать правильно, поэтому стоит Amiri.</p></div>`;
 const STOPS = `<details class="stops"><summary>Знаки остановки</summary><ul>${PAUSES.map(([c, t]) => `<li><b class="ar" lang="ar">ـ${c}</b>${t}</li>`).join('')}</ul></details>`;
 const trPick = () => `<label for="tr">Перевод</label><select id="tr">${TR.map(([t], i) => `<option value="${i}" ${i === st.tr ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
 function bindHead() {
+  fontNote();
   bindDaily(); drawMarks(); finder();
   $('#surah').onchange = e => open(+e.target.value);
+  $('#font').onchange = e => { const p = nowAt; stop(); st.font = e.target.value; st.last = p.n; target = p.i; save(); render(); };
   $('#slow').onclick = e => { st.rate = st.rate < 1 ? 1 : .75; au.playbackRate = st.rate; e.currentTarget.setAttribute('aria-pressed', st.rate < 1); save(); };
   $$('[data-view]').forEach(b => b.onclick = () => { if (b.dataset.view === st.view) return; const p = nowAt; stop(); st.view = b.dataset.view; st.last = p.n; target = p.i; save(); render(); });
 }
@@ -247,7 +305,7 @@ async function mushaf() {
   opened = true;
   if (paged()) return pageView();
   const n = st.last, me = runId;
-  if (!S(n)) {
+  if (!has(n)) {
     app.innerHTML = '<section class="mushaf"><p class="wait" role="status">Открываем суру…</p></section>';
     try { await load(n); } catch { if (me === runId) { app.innerHTML = '<section class="mushaf"><p class="wait">Сура не загрузилась. Проверьте интернет.</p><button class="main" id="again">Попробовать ещё раз</button></section>'; $('#again').onclick = render; } return; }
     if (me !== runId) return;
@@ -363,12 +421,11 @@ async function showPage(p, at, scroll) {
   nowAt = at === null ? {n: first[0], i: first[1]} : {n: st.last, i: at}; st.last = nowAt.n; save(); $('#surah').value = st.last;
   $('#prevP').disabled = p === 1; $('#nextP').disabled = p === LAST; $('#pno').value = p; drawRead();
   const head = `<header class="phead"><b>${surahs.map(nameOf).join(', ')}</b><span>Джуз ${juz.join(' и ')}</span><span>Страница ${p}</span></header>`;
-  if (!surahs.every(S)) {
+  if (!surahs.every(has)) {
     box.innerHTML = head + '<p class="wait" role="status">Открываем страницу…</p>';
     try { await Promise.all(surahs.map(load)); } catch { if (me === runId) { box.innerHTML = head + '<p class="wait">Страница не загрузилась. Проверьте интернет.</p><button class="main" id="again">Попробовать ещё раз</button>'; $('#again').onclick = () => showPage(p, at, scroll); } return; }
     if (me !== runId) return;
   }
-  clearPaint();
   box.innerHTML = head + surahs.map(n => {
     const mine = list.filter(x => x[0] === n), s = S(n);
     return (mine[0][1] ? '' : `<div class="unwan">${starBand()}<div><b class="ar" dir="rtl" lang="ar">${s.ar}</b><span>${s.ru}, ${ayatN(s.a.length)}</span></div></div>${n === 1 || n === 9 ? '' : BASMALA}`) +
@@ -411,13 +468,28 @@ function path() {
   app.innerHTML = `<section class="path"><div class="hello"><div><h2>${got ? (next < 0 ? 'Все уроки пройдены!' : 'Продолжим учиться') : 'Начнём с первых букв'}</h2><p>${got} ${plural(got, 'звезда', 'звезды', 'звёзд')} из ${LESSONS.length}</p></div>
     ${next < 0 ? '' : `<button class="main" data-lesson="${next}">${ic('play')}${lessonTitle(LESSONS[next])}</button>`}</div>
     <ol class="road">${LESSONS.map((l, i) => `${part[i] ? `<li class="part"><h3>${part[i]}</h3></li>` : ''}<li class="stop s${i % 4}"><button data-lesson="${i}" class="${st.done[l.id] ? 'done' : i === next ? 'cur' : ''}">
-      <span class="tile ${l.type === 'color' ? 'b-' + l.color : ''}">${st.done[l.id] ? ic('star') : l.type === 'read' ? `<b>${l.n}</b>` : l.type === 'color' ? '' : `<b class="ar" dir="rtl" lang="ar">${l.show.split(' ')[l.type === 'letters' ? 3 : 0]}</b>`}</span><span class="cap">${lessonTitle(l)}${st.done[l.id] ? '<em>пройдено</em>' : ''}</span></button></li>`).join('')}</ol></section>`;
+      <span class="tile ${l.type === 'color' ? 'b-' + l.color : ''}">${st.done[l.id] ? ic('star') : l.type === 'read' ? `<b>${l.n}</b>` : l.type === 'color' ? '' : `<b class="ar" dir="rtl" lang="ar">${l.type === 'letters' ? l.show.split(' ')[3] : signHTML(l.show.split(' ')[0])}</b>`}</span><span class="cap">${lessonTitle(l)}${st.done[l.id] ? '<em>пройдено</em>' : ''}</span></button></li>`).join('')}</ol></section>`;
 }
 // words with trustworthy timing, short enough for a child
 const POOL = []; for (const s of SURAHS) s.a.forEach((a, i) => a.w.forEach((w, j) => { if (w[4] && w[0].length < 15 && w[3] - w[2] > 350) POOL.push({n: s.n, i, j, w}); }));
 const find = (f, k = 3) => { const seen = new Set(); return shuffle(POOL.filter(f)).sort((a, b) => a.w[0].length - b.w[0].length).slice(0, 14).filter(p => !seen.has(p.w[0]) && seen.add(p.w[0])).slice(0, k); };
 const norm = c => 'أإآٱ'.includes(c) ? 'ا' : c;
 const pid = p => `${p.n}:${p.i}:${p.j}`;
+// a letter with a sign, as the chosen font writes it: the Madinah form is taken from a word of the Quran with the same letter and sign
+const forms = new Map();
+function signHTML(x) {
+  if (!medina()) return x;
+  if (!forms.has(x)) {
+    let f = null;
+    for (const s of SURAHS) s.a.forEach((a, i) => a.w.forEach((w, j) => {
+      const m = f !== x && hafsOf(s.n, i, j); if (!m) return;
+      const p = letters(w[0]), q = letters(m[0]), k = p.findIndex(([b, e]) => w[0].slice(b, e) === x);
+      if (k >= 0 && p.length === q.length) { const y = m[0].slice(...q[k]); if (!f || y === x) f = y; }
+    }));
+    forms.set(x, f);
+  }
+  return forms.get(x) ? `<span class="m">${forms.get(x)}</span>` : x;
+}
 let L = null;
 function startLesson(k) {
   stop(); const l = LESSONS[k]; L = {l, k, steps: [], at: 0};
@@ -442,7 +514,7 @@ function startLesson(k) {
   lesson();
 }
 function lesson() {
-  clearPaint(); const {l, steps, at} = L, x = steps[at], end = at >= steps.length;
+  const {l, steps, at} = L, x = steps[at], end = at >= steps.length;
   const head = `<div class="lhead"><button id="quit" class="plain">${ic('back')}К дорожке</button><div class="prog" role="progressbar" aria-valuenow="${at}" aria-valuemax="${steps.length}" aria-label="Ход урока"><i style="width:${at / steps.length * 100}%"></i></div></div>`;
   let h = '';
   if (end) {
@@ -453,23 +525,22 @@ function lesson() {
     x.ex ??= find(p => [...p.w[0]].some(c => norm(c) === x.c), 3);
     h = `<div class="letter"><p class="huge ar" dir="rtl" lang="ar">${x.c}</p><div><h2>${name}</h2><p>${sound}</p></div></div>
       <div class="forms" dir="rtl">${[['В начале', nj ? x.c : x.c + 'ـ'], ['В середине', nj ? 'ـ' + x.c : 'ـ' + x.c + 'ـ'], ['В конце', 'ـ' + x.c]].map(([n, f]) => `<div><b class="ar" lang="ar">${f}</b><span dir="ltr">${n}</span></div>`).join('')}</div>
-      ${x.ex.length ? `<h3>${say2('Послушай', 'Послушайте')} букву в словах Корана</h3><div class="ex">${x.ex.map(p => `<button data-say="${pid(p)}">${ic('ear')}<span class="ar fw" dir="rtl" lang="ar" data-c="${x.c}">${p.w[0]}</span></button>`).join('')}</div>` : ''}`;
+      ${x.ex.length ? `<h3>${say2('Послушай', 'Послушайте')} букву в словах Корана</h3><div class="ex">${x.ex.map(p => `<button data-say="${pid(p)}">${ic('ear')}<span class="ar" dir="rtl" lang="ar"><span class="pw" data-p="${pid(p)}" data-c="${x.c}"></span></span></button>`).join('')}</div>` : ''}`;
   } else if (x.t === 'sign') {
     x.ex ??= find(p => (x.s[3] === 'ٌ' ? /[ًٌٍ]/ : new RegExp(x.s[3])).test(p.w[0]), 3);
-    h = `<div class="letter"><p class="huge ar" dir="rtl" lang="ar">${x.s[0]}</p><div><h2>${x.s[1]}</h2><p>${x.s[2]}</p></div></div><h3>${say2('Послушай', 'Послушайте')} в словах Корана</h3><div class="ex">${x.ex.map(p => `<button data-say="${pid(p)}">${ic('ear')}<span class="ar" dir="rtl" lang="ar">${p.w[0]}</span></button>`).join('')}</div>`;
+    h = `<div class="letter"><p class="huge ar" dir="rtl" lang="ar">${signHTML(x.s[0])}</p><div><h2>${x.s[1]}</h2><p>${x.s[2]}</p></div></div><h3>${say2('Послушай', 'Послушайте')} в словах Корана</h3><div class="ex">${x.ex.map(p => `<button data-say="${pid(p)}">${ic('ear')}<span class="ar" dir="rtl" lang="ar"><span class="pw" data-p="${pid(p)}"></span></span></button>`).join('')}</div>`;
   } else if (x.t === 'color') {
     const rs = Object.entries(RULES).filter(([r, v]) => v[0] === x.c && SURAHS.some(s => s.a.some(a => a.w.some(w => w[1].some(q => q[0] === r)))));
     h = `<div class="colorhead b-${x.c}"><h2>${COLORS[x.c].name}</h2><p>${COLORS[x.c].hint}</p></div>${x.c === 'soft' ? '<p>Обычные ا و ي после гласного тоже тянутся 2 счёта, их мы не раскрашиваем.</p>' : ''}<h3>${say2('Нажми и послушай', 'Нажмите и послушайте')}</h3><div class="ex">${x.ex.map(p => `<button data-say="${pid(p)}">${ic('ear')}<span class="ar" dir="rtl" lang="ar">${wordHTML(p.n, p.i, p.j)}</span></button>`).join('')}</div>
       <details><summary>Правила этого цвета</summary><ul class="rules">${rs.map(([, v]) => `<li><div><b>${v[1]}</b><p>${v[2]}</p></div></li>`).join('')}</ul></details>`;
   } else if (x.t === 'quiz') {
-    h = `<h2 class="q">${x.q}</h2>${x.big ? `<p class="huge ar mid" dir="rtl" lang="ar">${x.big}</p>` : ''}<div class="opts">${x.opts.map((o, i) => `<button data-opt="${i}">${o.p ? `<span class="ar" dir="rtl" lang="ar">${wordHTML(o.p.n, o.p.i, o.p.j)}</span>` : o.html}</button>`).join('')}</div><p class="say" role="status"></p>`;
+    h = `<h2 class="q">${x.q}</h2>${x.big ? `<p class="huge ar mid" dir="rtl" lang="ar">${signHTML(x.big)}</p>` : ''}<div class="opts">${x.opts.map((o, i) => `<button data-opt="${i}">${o.p ? `<span class="ar" dir="rtl" lang="ar">${wordHTML(o.p.n, o.p.i, o.p.j)}</span>` : o.html}</button>`).join('')}</div><p class="say" role="status"></p>`;
   } else {
     h = `<h2 class="q">${say2('Прочитай вслух, потом проверь себя', 'Прочитайте вслух, потом проверьте себя')}</h2><p class="read ar" dir="rtl" lang="ar">${ayahHTML(x.n, x.i)}</p>${trBlock(x.n, x.i)}<div class="two"><button class="main" id="hearAyah">${ic('ear')}Как читает чтец</button></div><p class="say">${say2('Нажми', 'Нажмите')} на слово, чтобы услышать только его.</p>`;
   }
   app.innerHTML = `<section class="lesson">${head}<div class="box">${h}</div>${end ? '' : `<div class="lfoot">${at ? `<button class="plain" id="back">Назад</button>` : ''}<button class="main" id="go" ${x.t === 'quiz' && !x.ok ? 'disabled' : ''}>Дальше</button></div>`}</section>`;
   paintAll(); document.body.classList.add('busy'); scrollTo(0, 0);
   for (const p of [...(x?.ex || []), ...(x?.opts || []).map(o => o.p).filter(Boolean)]) warm(p.n, p.i);
-  $$('.fw').forEach(e => { const t = e.textContent, r = []; [...t].forEach((c, i) => { if (norm(c) === e.dataset.c) { let b = i + 1; while (b < t.length && /\p{Mn}/u.test(t[b])) b++; r.push(['focus', i, b]); } }); paintWord(e, t, r); });
   $('#quit').onclick = () => { L = null; stop(); render(); };
   if (end) { if ($('#learn')) $('#learn').onclick = () => goHifz(l.n); return; }
   $('#go').onclick = () => { stop(); L.at++; lesson(); }; if (at) $('#back').onclick = () => { stop(); L.at--; lesson(); };
@@ -496,7 +567,7 @@ function startHifz(n) { stop(); H = {n, i: 0, mode: 0}; warmSurah(n); drill(); s
 const MODES = ['Слушаю', 'Повторяю', 'По памяти'];
 let drillId = 0;
 function drill() {
-  clearPaint(); drillId++; const s = S(H.n), a = s.a[H.i], last = H.i === s.a.length - 1;
+  drillId++; const s = S(H.n), a = s.a[H.i], last = H.i === s.a.length - 1;
   app.innerHTML = `<section class="hifz drill"><div class="lhead"><button id="quit" class="plain">${ic('back')}Все суры</button><b>${s.ru}: аят ${H.i + 1} из ${s.a.length}</b>${sizeCtl()}</div>
     <div class="modes" role="group" aria-label="Шаг">${MODES.map((m, i) => `<button data-mode="${i}" aria-pressed="${i === H.mode}">${m}</button>`).join('')}</div>
     <p class="read ar ${H.mode === 2 ? 'hide' : ''}" dir="rtl" lang="ar">${ayahHTML(H.n, H.i)}</p>${trBlock(H.n, H.i)}
@@ -525,7 +596,7 @@ async function loop() {
   b.disabled = false; b.innerHTML = ic('play') + 'Ещё раз'; msg.textContent = H.mode ? 'Получилось? Дальше шаг «По памяти».' : 'Хорошо. Дальше шаг «Повторяю».'; bar.style.width = '0';
 }
 function grade() {
-  const v = st.hifz[H.n]; clearPaint();
+  const v = st.hifz[H.n];
   app.innerHTML = `<section class="hifz win"><h2>${S(H.n).ru}: как прошло чтение наизусть?</h2><div class="grades"><button data-g="1">Легко</button><button data-g="0">С подсказками</button><button data-g="-1">Пока трудно</button></div></section>`;
   $$('[data-g]').forEach(b => b.onclick = () => {
     const g = +b.dataset.g, step = g > 0 ? Math.min(STEPS.length - 1, (v ? v.step : -1) + 1) : g < 0 ? 0 : Math.max(0, v ? v.step : 0);
@@ -573,7 +644,7 @@ const home = () => role === 'child' ? 'path' : 'mushaf';
 let wanted = null;                       // surah to open in the memorising section
 function goHifz(n) { stop(); L = null; wanted = n; if (location.hash === '#hifz') render(); else location.hash = 'hifz'; }
 function welcome() {
-  runId++; drillId++; stop(); clearPaint(); L = H = null; sheet.hidden = true; document.body.className = 'ask busy';
+  runId++; drillId++; stop(); L = H = null; sheet.hidden = true; document.body.className = 'ask busy';
   const pic = {child: '<rect x="18" y="26" width="84" height="84" rx="20" class="p1"/><text x="60" y="78" text-anchor="middle" class="ar">ب</text><path d="M96 4l6 13 14 2-10 10 2 14-12-7-12 7 2-14-10-10 14-2z" class="p2"/>',
     adult: '<path d="M60 40C44 26 24 26 8 32v52c16-6 36-6 52 8 16-14 36-14 52-8V32c-16-6-36-6-52 8z" class="p1"/><path d="M60 46C46 35 30 34 16 38v36c15-4 30-2 44 8 14-10 29-12 44-8V38c-14-4-30-3-44 8z" class="p3"/><path d="M60 46v36M26 48c9-1 18 1 25 5M26 60c9-1 18 1 25 5M94 48c-9-1-18 1-25 5M94 60c-9-1-18 1-25 5" class="ln"/><path d="M28 112L92 92M92 112L28 92" class="leg"/>'};
   app.innerHTML = `<section class="who">${starBand()}<h1>Коран для начинающих</h1><h2>Кто будет учиться?</h2><div class="cards">
@@ -591,7 +662,7 @@ function render() {
   $('#who').textContent = role === 'child' ? 'Ребёнок' : 'Взрослый';
   const due = Object.values(st.hifz).filter(x => x.due <= day0()).length;
   $('#due').textContent = due ? `повторить: ${due}` : 'учим по аяту';
-  runId++; drillId++; clearPaint(); document.body.className = v;
+  runId++; drillId++; document.body.className = v;
   $$('#tabs a').forEach(a => a.hash === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   VIEWS[v]();
   if (v === 'hifz' && wanted) startHifz(wanted);
@@ -600,5 +671,5 @@ function render() {
 $('#who').onclick = welcome;
 addEventListener('hashchange', () => { stop(); sheet.hidden = true; sheet.className = ''; L = H = null; scrollTo(0, 0); render(); });
 if (role) { loadState(); applySize(); }
-render();
+render(); tryFont();
 }

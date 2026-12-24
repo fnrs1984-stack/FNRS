@@ -1,11 +1,13 @@
 @font-face{font-family:"Amiri Quran";src:url(fonts/amiri-quran.woff2) format("woff2");font-display:swap}
+/* KFGQPC HAFS Uthmanic Script 0.18, the file as published: its licence does not allow changing it */
+@font-face{font-family:"KFGQPC HAFS";src:url(fonts/UthmanicHafs1Ver18.ttf) format("truetype");font-display:block}
 @font-face{font-family:Forum;src:url(fonts/forum-latin-400-normal.woff2) format("woff2");font-display:swap}
 @font-face{font-family:Forum;src:url(fonts/forum-cyrillic-400-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;font-display:swap}
 @font-face{font-family:Golos;font-weight:400 900;src:url(fonts/golos-text-latin-wght-normal.woff2) format("woff2");font-display:swap}
 @font-face{font-family:Golos;font-weight:400 900;src:url(fonts/golos-text-cyrillic-wght-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;font-display:swap}
 
 /* light paper; .hifz and night reading switch the same names */
-:root{--k:1;--bg:#fff;--ink:#10192e;--dim:#4a5674;--panel:#eaf1fb;--main:#123a8c;--on:#fff;--word:#ffe58a;--word-ink:#10192e;
+:root{--k:1;--focus:#c8321f;--bg:#fff;--ink:#10192e;--dim:#4a5674;--panel:#eaf1fb;--main:#123a8c;--on:#fff;--word:#ffe58a;--word-ink:#10192e;
 --long:#d3122a;--soft:#d15f00;--nasal:#087f3c;--echo:#1261d8;--mute:#8a92a0;color-scheme:light}
 body.hifz,:root[data-theme=dark] body.mushaf{--bg:#17123a;--ink:#f6f3ff;--dim:#c3bce6;--panel:#272058;--main:#8fe3dc;--on:#0f1838;--word:#4b3fa0;--word-ink:#fff;
 --long:#ff8b95;--soft:#ffbd66;--nasal:#6fe39a;--echo:#86bdff;--mute:#8f89b3;color-scheme:dark}
@@ -30,8 +32,10 @@ select{min-height:56px;border:2px solid var(--main);border-radius:16px;padding:0
 .ar{font-family:"Amiri Quran","Scheherazade New",serif;font-weight:400}
 section{max-width:940px;margin:0 auto;padding:20px max(16px,3vw) 48px}
 
-::highlight(t-long){color:var(--long)}::highlight(t-soft){color:var(--soft)}::highlight(t-nasal){color:var(--nasal)}::highlight(t-echo){color:var(--echo)}::highlight(t-mute){color:var(--mute)}::highlight(t-focus){color:#c8321f}
-.t-long{color:var(--long)}.t-soft{color:var(--soft)}.t-nasal{color:var(--nasal)}.t-echo{color:var(--echo)}.t-mute{color:var(--mute)}.t-focus{color:#c8321f}
+.t-long{color:var(--long)}.t-soft{color:var(--soft)}.t-nasal{color:var(--nasal)}.t-echo{color:var(--echo)}.t-mute{color:var(--mute)}.t-focus{color:var(--focus)}
+.t{white-space:nowrap;position:relative}.m{font-family:"KFGQPC HAFS","Amiri Quran",serif}.sign{color:var(--dim)}
+/* colour laid through a whole word; the padding keeps every stroke and mark inside the painted box */
+.lit{padding:.5em .35em;margin:0 -.35em;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
 .b-long{background:var(--long)}.b-soft{background:var(--soft)}.b-nasal{background:var(--nasal)}.b-echo{background:var(--echo)}.b-mute{background:var(--mute)}
 
 #top{background:#123a8c;color:#fff;padding:14px max(16px,3vw)}
@@ -102,8 +106,7 @@ summary{min-height:48px;cursor:pointer;font-weight:600}
 .modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:18px}.modes button{padding:10px 4px}.modes [aria-pressed=true]{background:var(--main);color:var(--on)}
 .drill .read{text-align:center;margin:10px 0;color:var(--ink);max-width:none}.drill .tr{text-align:center;margin-inline:auto}
 .hide .w:not(.seen){color:#0000;background:var(--panel);box-shadow:inset 0 0 0 2px #5b4fb5}
-.hide .w:not(.seen)::highlight(t-long),.hide .w:not(.seen)::highlight(t-soft),.hide .w:not(.seen)::highlight(t-nasal),.hide .w:not(.seen)::highlight(t-echo),.hide .w:not(.seen)::highlight(t-mute){color:#0000}
-.hide .w:not(.seen) span{color:#0000}
+.hide .w:not(.seen) span{color:#0000}.hide .w:not(.seen) .lit{background-image:none!important}
 .turn{background:var(--panel);border-radius:18px;padding:16px 20px;margin-bottom:14px;display:grid;gap:10px;font-weight:600;text-align:center}
 .drill .lfoot{margin-top:14px}.grades{display:grid;gap:12px;width:min(420px,100%)}.grades button{min-height:72px}
 
@@ -171,3 +174,5 @@ input::placeholder{color:var(--dim);opacity:.8;font-weight:400}
 #sheet.low{background:#0b102640}.low .card{max-height:62vh;display:flex;flex-direction:column;gap:10px;padding:14px 18px calc(14px + env(safe-area-inset-bottom,0px));--bg:#fff}
 .cardhead{display:flex;align-items:center;justify-content:space-between;gap:12px}.cardhead .plain{min-height:48px}.cardtext{overflow:auto;flex:0 1 auto}.low .tr{margin:4px 0 12px}.low .note{margin-bottom:4px}
 @media(max-width:640px){.low .acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.low .acts .main{grid-column:1/-1}}
+.fontrow{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:center;margin-top:10px}
+#fontNote{grid-column:1/-1;font-size:16px;color:var(--dim)}
