@@ -149,6 +149,10 @@ function paintAll(root = app) {
 const au = new Audio(); au.preload = 'auto'; au.preservesPitch = true;
 let job = null, raf = 0;
 const src = (n, i) => (S(n).full ? 'audio/suwayd/' : 'https://everyayah.com/data/Ayman_Sowaid_64kbps/') + String(n).padStart(3, '0') + String(i + 1).padStart(3, '0') + '.mp3';
+// a second reciter for whole ayat in «Читать»: Mahmoud Khalil al-Husary, streamed from alquran.cloud (needs the internet, no word times).
+// Lessons, memorising and single words always use Ayman Suwayd.
+const husary = () => st.voice === 'husary' && document.body.classList.contains('mushaf');
+const husarySrc = (n, i) => `https://cdn.islamic.network/quran/audio/64/ar.husary/${INDEX.slice(0, n - 1).reduce((k, s) => k + s[3], 0) + i + 1}.mp3`;
 // files are fetched ahead so that a single word can be cut out even if the server cannot seek
 const ready = new Map();
 function warm(n, i) {
@@ -164,10 +168,10 @@ function say(n, i, {from = null, to = from, track = true} = {}) {
   return new Promise(async done => {
     if (job) job.end(false);
     const me = job = {end: v => { if (me.over) return; me.over = true; cancelAnimationFrame(raf); lit(null); done(v); }};
-    const ws = S(n).a[i].w, url = src(n, i); track = track && !!S(n).full;
+    const other = from === null && husary(), ws = S(n).a[i].w, url = other ? husarySrc(n, i) : src(n, i); track = track && !other && !!S(n).full;
     const t0 = from === null ? 0 : Math.max(0, ws[from][2] - 40) / 1000, t1 = from === null || to === ws.length - 1 ? Infinity : ws[to][3] / 1000;
     au.onended = () => { if (job === me) { job = null; me.end(true); } };
-    au.onerror = () => { if (job === me) { job = null; loaded = null; me.end(false); toast(!S(n).full && self !== top ? 'В этом просмотре звучат только 21 сура. Остальные заиграют, когда приложение будет на своём сайте.' : 'Запись не загрузилась. Проверьте интернет.'); } };
+    au.onerror = () => { if (job === me) { job = null; loaded = null; me.end(false); toast(other ? 'Запись не загрузилась. Аль-Хусари играет только с интернетом. Без интернета выберите Аймана Сувейда.' : !S(n).full && self !== top ? 'В этом просмотре звучат только 21 сура. Остальные заиграют, когда приложение будет на своём сайте.' : 'Запись не загрузилась. Проверьте интернет.'); } };
     if (loaded !== url) { au.src = ready.get(url) || url; loaded = url; }
     au.playbackRate = au.defaultPlaybackRate = st.rate;
     try { au.currentTime = t0; } catch {}
@@ -212,6 +216,7 @@ function openSheet(id) {
   const full = S(n).full;
   const rs = [...new Set(w[1].map(r => r[0]))];
   sheet.innerHTML = `<div class="card" role="dialog" aria-label="Слово"><p class="big ar" dir="rtl" lang="ar"><span class="w" data-w="${id}"></span></p>
+    ${window.WORDS?.[n]?.[i]?.[j] ? `<p class="mean">${WORDS[n][i][j]}</p>` : ''}
     <button class="main" id="hearWord">${ic('ear')}${full ? 'Послушать слово' : 'Послушать весь аят'}</button>
     ${rs.length ? `<ul class="rules">${rs.map(r => `<li><i class="b-${RULES[r][0]}"></i><div><b>${COLORS[RULES[r][0]].name}: ${RULES[r][1]}</b><p>${RULES[r][2]}</p></div></li>`).join('')}</ul>` : '<p>Здесь нет особых правил. Читайте слово ровно.</p>'}
     <button class="plain" id="closeSheet">Закрыть</button></div>`;
@@ -257,6 +262,40 @@ function bindDaily() {
   drawDaily();
   $('#goal').onchange = e => { st.goal = +e.target.value; const x = st.read[day0()]; if (x && st.goal && x.n >= st.goal) x.ok = 1; save(); drawDaily(); };
 }
+// ---- plan for reading the whole Quran: st.kh = {len: days, start: first day, done: last page read, day, base: done when that day began} ----
+const PLANS = [30, 60, 120, 365];
+function khatm() {                       // what is left for today; the pages still unread are shared between the days still left
+  const k = st.kh; if (!k) return null; const d = day0();
+  if (k.day !== d) { k.day = d; k.base = k.done; save(); }
+  const left = k.start + k.len - d, late = left < 1, need = Math.ceil(late ? LAST / k.len : (LAST - k.base) / left);
+  return {...k, left, late, to: Math.min(LAST, k.base + need), over: k.done >= LAST};
+}
+function khatmHTML() {
+  const k = khatm(), pages = (a, b) => a === b ? `страница ${a}` : `страницы ${a}–${b}`;
+  if (!k || k.edit) return `<p>Весь Коран: 604 страницы. Выберите срок, приложение скажет, сколько читать сегодня.</p>
+    <div class="khrow"><label for="khLen">Срок</label><select id="khLen">${PLANS.map(x => `<option value="${x}" ${x === (k?.len || 120) ? 'selected' : ''}>${x} дней, по ${Math.ceil(LAST / x)} ${plural(Math.ceil(LAST / x), 'странице', 'страницы', 'страниц')}</option>`).join('')}</select>
+    <label for="khFrom">Начать со страницы</label><input id="khFrom" type="number" inputmode="numeric" min="1" max="${LAST}" value="${k && !k.over ? k.done + 1 : 1}"></div>
+    <div class="khacts"><button class="main" id="khStart">Начать</button>${k ? '<button class="plain" id="khBack">Отмена</button>' : ''}</div>`;
+  const bar = `<div class="prog"><i style="width:${k.done / LAST * 100}%"></i></div><p>Прочитано ${k.done} из ${LAST}${k.over ? '' : k.late ? '. Срок прошёл, читаем дальше в том же темпе' : `. Осталось дней: ${k.left}`}</p>`;
+  if (k.over) return `<b>Хатм завершён. Альхамдулиллях!</b>${bar}<div class="khacts"><button class="main" id="khEdit">Начать новый</button></div>`;
+  return `<b>${k.done >= k.to ? 'План на сегодня выполнен' : `Сегодня: ${pages(k.done + 1, k.to)}`}</b>${bar}
+    <div class="khacts"><button class="main" id="khGo">Открыть страницу ${k.done + 1}</button><button class="plain" id="khEdit">Изменить</button></div>
+    <p class="small">Дочитали страницу? Нажмите под ней «Прочитал страницу».</p>`;
+}
+function drawKhatm() {
+  const box = $('#khatm div.in'); if (!box || !window.PAGES) return; box.innerHTML = khatmHTML(); const k = khatm();
+  $('#khatm summary').textContent = !k ? 'План хатма' : k.over ? 'План хатма: завершён' : `План хатма: ${k.done >= k.to ? 'на сегодня выполнен' : `осталось ${k.to - k.done} стр.`}`;
+  const on = (id, f) => { const b = $(id); if (b) b.onclick = f; };
+  on('#khStart', () => { const p = +$('#khFrom').value; if (!(Number.isInteger(p) && p >= 1 && p <= LAST)) return $('#khFrom').focus(); const d = day0(); st.kh = {len: +$('#khLen').value, start: d, done: p - 1, day: d, base: p - 1}; save(); drawKhatm(); });
+  on('#khEdit', () => { st.kh.edit = 1; drawKhatm(); });
+  on('#khBack', () => { delete st.kh.edit; drawKhatm(); });
+  on('#khGo', () => { const [n, a] = PAGES[st.kh.done]; stop(); st.view = 'page'; st.last = n; target = a - 1; save(); render(); });
+}
+function khatmRead(p) {                  // pages count in order; returns the message for the reader, if there is one
+  const k = khatm(); if (!k || k.over || p <= k.done) return ''; if (p > k.done + 1) return `Засчитано. План хатма идёт по порядку, в нём следующая страница ${k.done + 1}.`;
+  st.kh.done = p; delete st.kh.edit; save(); drawKhatm();
+  return p >= LAST ? 'Хатм завершён. Альхамдулиллях!' : p === k.to ? 'План хатма на сегодня выполнен.' : p < k.to ? `План хатма: на сегодня осталось страниц ${k.to - p}.` : '';
+}
 // «Прочитано» buttons in both views
 function drawRead() {
   const had = readToday();
@@ -273,7 +312,7 @@ const placeSeen = p => { st.heard = p; if (!st.mark) st.seen = null; save(); };
 const placeRead = p => { st.heard = st.seen = p; save(); drawMarks(); };
 const placeMark = p => { st.mark = same(st.mark, p) ? null : p; st.seen = null; save(); drawMarks(); toast(st.mark ? `Место сохранено: ${placeOf(p)}. В следующий раз откроем здесь.` : 'Закладка убрана.'); };
 // a new day may begin while the app is open
-const newDay = () => { if (role && shownDay !== null && shownDay !== day0()) drawDaily(); };
+const newDay = () => { if (role && shownDay !== null && shownDay !== day0()) { drawDaily(); drawKhatm(); } };
 document.addEventListener('visibilitychange', newDay); setInterval(newDay, 20000);
 
 // ================= 1. Mushaf =================
@@ -283,19 +322,22 @@ const PAUSES = [['ۘ', 'Остановитесь обязательно'], ['ۗ'
 function open(n, i = null) { stop(); st.last = n; target = i; save(); if (location.hash === '#mushaf') render(); else location.hash = 'mushaf'; }
 // the same top for both views
 const readHead = n => `${dailyHTML()}
+    <details id="khatm"><summary>План хатма</summary><div class="in"></div></details>
     <div class="views" role="group" aria-label="Как читать"><button data-view="ayah" aria-pressed="${!paged()}">По аятам</button><button data-view="page" aria-pressed="${paged()}">Страницей</button></div>
     <form class="find" role="search"><label for="q">Найти суру и аят</label><div><input id="q" type="search" placeholder="мулк 12" autocomplete="off" enterkeyhint="search"><button class="main">${ic('find')}Найти</button></div><div id="hits" role="status"></div></form>
     <div id="places"></div>
     <div class="pick"><label for="surah">Сура</label><select id="surah">${surahOptions(n)}</select></div>
     <div class="tune">${sizeCtl()}<button id="slow" aria-pressed="${st.rate < 1}">Медленно</button></div>
-    <div class="fontrow"><label for="font">Шрифт Корана</label><select id="font"><option value="hafs">Мединский</option><option value="amiri" ${medina() ? '' : 'selected'}>Amiri</option></select><p id="fontNote" hidden>Мединский шрифт на этом устройстве не показать правильно, поэтому стоит Amiri.</p></div>`;
+    <div class="fontrow"><label for="font">Шрифт Корана</label><select id="font"><option value="hafs">Мединский</option><option value="amiri" ${medina() ? '' : 'selected'}>Amiri</option></select><p id="fontNote" hidden>Мединский шрифт на этом устройстве не показать правильно, поэтому стоит Amiri.</p>
+    <label for="voice">Чтец</label><select id="voice"><option value="suwayd">Айман Сувейд</option><option value="husary" ${st.voice === 'husary' ? 'selected' : ''}>Аль-Хусари</option></select><p id="voiceNote" ${st.voice === 'husary' ? '' : 'hidden'}>Аль-Хусари звучит только с интернетом и без подсветки слов. В уроках и заучивании остаётся Айман Сувейд.</p></div>`;
 const STOPS = `<details class="stops"><summary>Знаки остановки</summary><ul>${PAUSES.map(([c, t]) => `<li><b class="ar" lang="ar">ـ${c}</b>${t}</li>`).join('')}</ul></details>`;
 const trPick = () => `<label for="tr">Перевод</label><select id="tr">${TR.map(([t], i) => `<option value="${i}" ${i === st.tr ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
 function bindHead() {
   fontNote();
-  bindDaily(); drawMarks(); finder();
-  $('#surah').onchange = e => open(+e.target.value);
+  bindDaily(); drawKhatm(); drawMarks(); finder();
+  $('#surah').onchange = e => open(+e.target.value); $('[data-copy]').onclick = copySheet;
   $('#font').onchange = e => { const p = nowAt; stop(); st.font = e.target.value; st.last = p.n; target = p.i; save(); render(); };
+  $('#voice').onchange = e => { st.voice = e.target.value; $('#voiceNote').hidden = st.voice !== 'husary'; save(); stop(); runId++; M.playing = false; drawPlay(); };
   $('#slow').onclick = e => { st.rate = st.rate < 1 ? 1 : .75; au.playbackRate = st.rate; e.currentTarget.setAttribute('aria-pressed', st.rate < 1); save(); };
   $$('[data-view]').forEach(b => b.onclick = () => { if (b.dataset.view === st.view) return; const p = nowAt; stop(); st.view = b.dataset.view; st.last = p.n; target = p.i; save(); render(); });
 }
@@ -319,7 +361,7 @@ async function mushaf() {
     ${n === 1 || n === 9 ? '' : BASMALA}
     <ol class="ayat">${s.a.map((a, i) => `<li data-a="${i}"><p class="ar" dir="rtl" lang="ar">${numberedHTML(n, i)}</p><p class="tr"></p><div class="notes"></div>
       <div class="acts"><button class="hear" data-hear="${i}">${ic('ear')}Слушать аят ${i + 1}</button><button class="read1" data-read="${n}:${i + 1}"></button><button class="mark" data-mark="${i}"></button></div></li>`).join('')}</ol>
-    <div class="foot">${trPick()}
+    <div class="foot">${trPick()}<button class="plain" data-copy="1">Сохранить копию прогресса</button>
       <button class="plain" id="nextS">${n < 114 ? 'Следующая: ' + nameOf(n + 1) : 'К началу: Аль-Фатиха'}</button>
       ${s.full ? '<button class="main wide" id="toHifz">Учить эту суру наизусть</button>' : ''}</div>
     </section>
@@ -368,7 +410,7 @@ async function run(i, only = false) {
   const n = st.last, me = ++runId; M.playing = true;
   if (i === 0 && n !== 1 && n !== 9 && !only) { M.i = 0; drawPlay(); const ok = await say(1, 0); if (me !== runId || !ok) { if (me === runId) { M.playing = false; drawPlay(); } return; } }
   for (; i < S(n).a.length; i++) {
-    M.i = i; nowAt = {n, i}; placeSeen(nowAt); drawPlay(); drawMarks(); if (!S(n).full && S(n).a[i + 1]) { const x = new Audio(src(n, i + 1)); x.preload = 'auto'; }
+    M.i = i; nowAt = {n, i}; placeSeen(nowAt); drawPlay(); drawMarks(); if ((husary() || !S(n).full) && S(n).a[i + 1]) { const x = new Audio(husary() ? husarySrc(n, i + 1) : src(n, i + 1)); x.preload = 'auto'; }
     $(`.ayat li[data-a="${i}"]`)?.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
     const ok = await say(n, i); if (ok) credit([[n, i]]); if (me !== runId) return;
     if (!ok || only) { M.playing = false; drawPlay(); return; }
@@ -394,7 +436,7 @@ function pageView() {
     <div id="page"></div>
     <button class="main wide" id="pageRead"></button>
     <form id="jump"><label for="pno">Страница</label><input id="pno" type="number" inputmode="numeric" min="1" max="${LAST}" required><button>Перейти</button></form>
-    <div class="foot">${trPick()}</div>
+    <div class="foot">${trPick()}<button class="plain" data-copy="1">Сохранить копию прогресса</button></div>
     ${legend()}${STOPS}
     </section>
     <div class="bar turnbar"><button id="nextP">${ic('back')}Следующая страница</button><button id="prevP">Предыдущая${ic('fwd')}</button></div>`;
@@ -405,7 +447,8 @@ function pageView() {
   $('#pageRead').onclick = () => {
     const goal = goalOf(), was = st.read[day0()]?.n || 0, k = credit(ayatOf(pageNo)), [s, a] = PAGES[pageNo] || PAGES[pageNo - 1];
     placeRead({n: s, i: a - 1});
-    if (!k) toast('Эта страница сегодня уже засчитана.'); else if (!(goal && was < goal && was + k >= goal)) toast(`Засчитано: ${ayatN(k)}. ${todayText()}`);
+    const plan = khatmRead(pageNo);
+    if (plan) toast(plan); else if (!k) toast('Эта страница сегодня уже засчитана.'); else if (!(goal && was < goal && was + k >= goal)) toast(`Засчитано: ${ayatN(k)}. ${todayText()}`);
   };
   let from = null; const box = $('#page');      // as in a printed mushaf, the next page is on the left: it is pulled to the right
   box.addEventListener('touchstart', e => { const t = e.touches[0]; from = e.touches.length === 1 && t.clientX > 20 && t.clientX < innerWidth - 20 ? [t.clientX, t.clientY] : null; }, {passive: true});
@@ -639,6 +682,79 @@ document.addEventListener('click', e => {
     else { runId++; drillId++; M.playing = false; drawPlay(); const go = $('.drill #go'); if (go) go.disabled = false; openSheet(d.w); }
   }
 });
+// ================= Copy of the progress =================
+// Everything is kept only on this device. The copy is a short text that can be sent to oneself in any messenger:
+// KORAN1:<z packed | p plain>:<checksum>:<base64url of the JSON>. It works in the Android app too, where files cannot be saved.
+const UNDO = 'quran20-undo', both = f => Object.fromEntries(Object.keys(KEYS).map(r => [r, f(r)]).filter(x => x[1]));
+const kept = r => { try { return JSON.parse(memory[r] || get(KEYS[r])); } catch { return null; } };
+const sum32 = t => { let h = 2166136261; for (const c of t) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0).toString(36); };
+async function through(bytes, stream, max = 2e6) {
+  const r = new Blob([bytes]).stream().pipeThrough(stream).getReader(), out = []; let n = 0;
+  for (;;) { const {done, value} = await r.read(); if (done) return new Uint8Array(await new Blob(out).arrayBuffer()); if ((n += value.length) > max) { r.cancel(); throw Error('too big'); } out.push(value); }
+}
+async function makeCopy() {
+  const raw = new TextEncoder().encode(JSON.stringify({d: day0(), ...both(kept)})); let kind = 'p', b = raw;
+  try { b = await through(raw, new CompressionStream('deflate-raw')); kind = 'z'; } catch {}
+  const t = btoa(Array.from(b, x => String.fromCharCode(x)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `KORAN1:${kind}:${sum32(t)}:${t}`;
+}
+// the text may come from anyone, so only known fields with sensible values are taken
+const int = (x, a, b) => Number.isInteger(x) && x >= a && x <= b;
+const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+const spotOk = p => isObj(p) && int(p.n, 1, 114) && int(p.i, 0, INDEX[p.n - 1][3] - 1) ? {n: p.n, i: p.i} : null;
+function clean(x) {
+  if (!isObj(x)) return null; const o = {}, now = day0(), day = d => int(d, 18000, now + 2);
+  const take = (k, ok) => { if (ok(x[k])) o[k] = x[k]; };
+  take('size', v => int(v, 0, 3)); take('rate', v => v === 1 || v === .75); take('font', v => v === 'hafs' || v === 'amiri'); take('tr', v => int(v, 0, NO_TR)); take('trList', v => v === 2);
+  take('last', v => int(v, 1, 114)); take('reps', v => int(v, 1, 20)); take('view', v => v === 'ayah' || v === 'page'); take('goal', v => GOALS.includes(v)); take('voice', v => v === 'suwayd' || v === 'husary');
+  for (const k of ['mark', 'seen', 'heard']) { const p = spotOk(x[k]); if (p) o[k] = p; }
+  o.done = {}; if (isObj(x.done)) for (const l of LESSONS) if (x.done[l.id]) o.done[l.id] = 1;
+  o.hifz = {}; if (isObj(x.hifz)) for (const {n} of SURAHS) { const v = x.hifz[n]; if (isObj(v) && int(v.step, 0, STEPS.length - 1) && int(v.due, 18000, now + 400)) o.hifz[n] = {step: v.step, due: v.due}; }
+  o.read = {}; if (isObj(x.read)) for (const [q, v] of Object.entries(x.read)) if (/^\d{5}$/.test(q) && day(+q) && isObj(v) && int(v.n, 0, 99999)) {
+    o.read[q] = {n: v.n, ...(v.ok ? {ok: 1} : {}), ...(Array.isArray(v.a) ? {a: v.a.filter(t => typeof t === 'string' && /^\d{1,3}:\d{1,3}$/.test(t)).slice(0, 7000)} : {})}; }
+  const k = x.kh; if (isObj(k) && PLANS.includes(k.len) && day(k.start) && day(k.day) && int(k.done, 0, LAST) && int(k.base, 0, k.done)) o.kh = {len: k.len, start: k.start, done: k.done, day: k.day, base: k.base};
+  return o;
+}
+async function readCopy(text) {
+  const m = /KORAN1:([zp]):([a-z0-9]+):([\w-]+)/.exec(text.replace(/\s+/g, '')); if (!m || sum32(m[3]) !== m[2]) return null;
+  try {
+    let b = Uint8Array.from(atob(m[3].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    if (m[1] === 'z') b = await through(b, new DecompressionStream('deflate-raw'));
+    const x = JSON.parse(new TextDecoder().decode(b)), o = both(r => clean(x[r])); if (!Object.keys(o).length) return null;
+    return {day: int(x.d, 18000, day0() + 2) ? x.d : null, o};
+  } catch { return null; }
+}
+const about = (r, x) => { const k = Object.keys(x.done).length, h = Object.keys(x.hifz).length, d = Object.values(x.read).filter(v => v.n).length;
+  return `<li><b>${r === 'child' ? 'Ребёнок' : 'Взрослый'}</b>: ${[`пройдено уроков ${k}`, `сур наизусть ${h}`, `дней с чтением ${d}`, x.mark ? 'закладка: ' + placeOf(x.mark) : '', x.kh ? `хатм: ${x.kh.done} из ${LAST} страниц` : ''].filter(Boolean).join(', ')}</li>`; };
+function useAll(o) {                      // o: {role: state}
+  for (const r in KEYS) { delete memory[r]; try { localStorage.removeItem(KEYS[r]); } catch {} if (o[r]) { memory[r] = JSON.stringify(o[r]); put(KEYS[r], memory[r]); } }
+  if (role) loadState(); applySize0(); closeSheet(); opened = false; target = null; render();
+}
+const applySize0 = () => { if (role) applySize(); };
+async function copySheet() {
+  stop(); runId++; M.playing = false; drawPlay(); sheetFrom = null; sheet.className = ''; const any = Object.keys(both(kept)).length, code = await makeCopy(); let undo = null; try { undo = JSON.parse(get(UNDO)); } catch {}
+  sheet.innerHTML = `<div class="card copy" role="dialog" aria-label="Копия прогресса"><div class="cardhead"><b>Копия прогресса</b><button class="plain" id="closeSheet">Закрыть</button></div>
+    <p>Уроки, закладка и суры наизусть хранятся только на этом устройстве. Сохраните копию, чтобы не потерять их при смене телефона.</p>
+    ${any ? `<button class="main" id="cpGet">Скопировать мой код</button><p id="cpDone" role="status" hidden></p><textarea id="cpCode" readonly hidden rows="3" aria-label="Код копии"></textarea>${navigator.share ? '<button id="cpSend">Отправить</button>' : ''}` : '<p><b>Пока сохранять нечего.</b> Код появится, когда вы начнёте читать или учиться.</p>'}
+    <hr><label for="cpIn">Восстановить: вставьте сюда свой код</label><textarea id="cpIn" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="KORAN1:…"></textarea><button id="cpCheck">Проверить код</button><div id="cpOut" role="status"></div>
+    ${isObj(undo) ? '<button class="plain" id="cpUndo">Вернуть, как было до восстановления</button>' : ''}</div>`;
+  sheet.hidden = false; $('#closeSheet').onclick = closeSheet;
+  if (any) $('#cpCode').value = code;
+  if (any) $('#cpGet').onclick = async () => {
+    const box = $('#cpCode'); box.hidden = false; let ok = false;
+    try { await navigator.clipboard.writeText(code); ok = true; } catch { box.focus(); box.select(); try { ok = document.execCommand('copy'); } catch {} }
+    $('#cpDone').hidden = false; $('#cpDone').textContent = ok ? 'Код скопирован. Отправьте его себе в WhatsApp или Telegram и сохраните.' : 'Нажмите на код, выделите весь текст и скопируйте его.';
+    try { navigator.storage?.persist?.(); } catch {}
+  };
+  if ($('#cpSend')) $('#cpSend').onclick = () => navigator.share({text: code}).catch(() => {});
+  $('#cpCheck').onclick = async () => {
+    const r = await readCopy($('#cpIn').value), out = $('#cpOut'); if (!out) return;
+    if (!r) { out.innerHTML = '<p>Код не подошёл. Скопируйте его целиком, от слова KORAN1 до конца.</p>'; return; }
+    out.innerHTML = `<p>${r.day ? 'Копия от ' + new Date(r.day * DAY).toLocaleDateString('ru', {timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric'}) : 'Копия'}:</p><ul>${Object.entries(r.o).map(([k, x]) => about(k, x)).join('')}</ul><p>Она заменит то, что сейчас на этом устройстве.</p><button class="main" id="cpUse">Восстановить</button>`;
+    $('#cpUse').onclick = () => { put(UNDO, JSON.stringify(both(kept))); useAll(r.o); toast('Прогресс восстановлен.'); };
+  };
+  if ($('#cpUndo')) $('#cpUndo').onclick = () => { try { localStorage.removeItem(UNDO); } catch {} useAll(both(q => clean(undo[q]))); toast('Вернули, как было.'); };
+}
 const VIEWS = {mushaf, path, hifz};
 const home = () => role === 'child' ? 'path' : 'mushaf';
 let wanted = null;                       // surah to open in the memorising section
@@ -650,7 +766,8 @@ function welcome() {
   app.innerHTML = `<section class="who">${starBand()}<h1>Коран для начинающих</h1><h2>Кто будет учиться?</h2><div class="cards">
     <button data-role="child"><svg viewBox="0 0 120 120" aria-hidden="true">${pic.child}</svg><b>Ребёнок</b><span>Буквы, задания и звёзды</span></button>
     <button data-role="adult"><svg viewBox="0 0 120 120" aria-hidden="true">${pic.adult}</svg><b>Взрослый</b><span>Крупный текст, чтец и перевод</span></button></div>
-    <p>Поменять можно в любой момент. Успехи хранятся отдельно.</p></section>`;
+    <p>Поменять можно в любой момент. Успехи хранятся отдельно.</p><button class="plain" id="copyBtn">Копия прогресса</button></section>`;
+  $('#copyBtn').onclick = copySheet;
   $$('[data-role]').forEach(b => b.onclick = () => {
     role = b.dataset.role; put(ROLE, role); loadState(); applySize(); scrollTo(0, 0); opened = false; target = null;
     if (location.hash === '#' + home()) render(); else location.hash = home();
