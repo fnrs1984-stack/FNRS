@@ -750,8 +750,8 @@ async function copySheet() {
   $('#cpCheck').onclick = async () => {
     const r = await readCopy($('#cpIn').value), out = $('#cpOut'); if (!out) return;
     if (!r) { out.innerHTML = '<p>Код не подошёл. Скопируйте его целиком, от слова KORAN1 до конца.</p>'; return; }
-    out.innerHTML = `<p>${r.day ? 'Копия от ' + new Date(r.day * DAY).toLocaleDateString('ru', {timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric'}) : 'Копия'}:</p><ul>${Object.entries(r.o).map(([k, x]) => about(k, x)).join('')}</ul><p>Она заменит то, что сейчас на этом устройстве.</p><button class="main" id="cpUse">Восстановить</button>`;
-    $('#cpUse').onclick = () => { put(UNDO, JSON.stringify(both(kept))); useAll(r.o); toast('Прогресс восстановлен.'); };
+    out.innerHTML = `<p>${r.day ? 'Копия от ' + new Date(r.day * DAY).toLocaleDateString('ru', {timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric'}) : 'Копия'}:</p><ul>${Object.entries(r.o).map(([k, x]) => about(k, x)).join('')}</ul><p>Она заменит то, что сейчас на этом устройстве${Object.keys(r.o).length > 1 ? '' : '. Прогресс второго ученика останется'}.</p><button class="main" id="cpUse">Восстановить</button>`;
+    $('#cpUse').onclick = () => { const now = both(kept); put(UNDO, JSON.stringify(now)); useAll({...now, ...r.o}); toast('Прогресс восстановлен.'); };
   };
   if ($('#cpUndo')) $('#cpUndo').onclick = () => { try { localStorage.removeItem(UNDO); } catch {} useAll(both(q => clean(undo[q]))); toast('Вернули, как было.'); };
 }
